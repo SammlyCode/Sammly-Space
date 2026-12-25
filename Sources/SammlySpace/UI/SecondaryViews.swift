@@ -340,11 +340,11 @@ struct ServicesView: View {
     }
 }
 
-// MARK: - 09 Smart Cleanup Planner (Read-Only, Historical Excluded)
+// MARK: - 09 Smart Cleanup Planner (Auto-Checked Guaranteed Safe Caches vs Unchecked Review Items)
 
 struct CleanupPlannerView: View {
     @EnvironmentObject var store: AppStore
-    @State private var targetGB: Double = 10
+    @State private var targetGB: Double = 20
 
     var body: some View {
         let lang = store.lang
@@ -357,14 +357,21 @@ struct CleanupPlannerView: View {
             protectedPaths: Set(store.settings.protectedPaths),
             ignoredIDs: Set(store.settings.ignoredRecommendationIDs)
         )
-        let planTotal = plan.reduce(Int64(0)) { $0 + $1.estimatedBytes }
+        let safeItems = plan.filter { $0.isGuaranteedSafe && !$0.relatedProcessRunning }
+        let reviewItems = plan.filter { !($0.isGuaranteedSafe && !$0.relatedProcessRunning) }
+        let safeTotal = safeItems.reduce(Int64(0)) { $0 + $1.estimatedBytes }
+        let selectedItems = plan.filter { store.selectedCleanupIDs.contains($0.id) }
+        let selectedTotal = selectedItems.reduce(Int64(0)) { $0 + $1.estimatedBytes }
 
         SpaceScroll {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(lang == .ar ? "مخطط التنظيف الذكي" : "Plan My Cleanup").font(.title2.weight(.bold))
-                        Text(lang == .ar ? "للقراءة والمراجعة فقط — تُستبعد التوصيات التاريخية من إجمالي الفرص الحالية." : "Read-only review plan — historical items are excluded from current totals.").font(.caption).foregroundStyle(.secondary)
+                        Text(lang == .ar
+                             ? "يُعلَّم تلقائيًا على الكاشات الآمنة القابلة لإعادة التوليد فقط. أي عنصر يحتاج مراجعة يبقى غير محدد."
+                             : "Only verified regenerable idle caches are auto-checked. Review-required items are never auto-selected.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     SpaceSegmentedControl(
@@ -377,56 +384,149 @@ struct CleanupPlannerView: View {
                     }.buttonStyle(.bordered)
                 }
 
+                // Summary & Trash execution bar
                 SpaceCard(padding: 14) {
-                    HStack {
-                        Text(lang == .ar ? "إجمالي تقديري للخطة:" : "Estimated plan total:").font(.headline)
-                        Text(StorageUnits.format(planTotal, system: sys, decimals: 1))
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(SpaceTheme.primary)
-                            .contentTransition(store.shouldReduceMotion ? .identity : .numericText())
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Text(lang == .ar ? "مساحة مضمونة للتنظيف الآن:" : "Guaranteed safe to clean:").font(.callout.weight(.semibold))
+                                Text(StorageUnits.format(safeTotal, system: sys, decimals: 1))
+                                    .font(.headline.monospacedDigit())
+                                    .foregroundStyle(SpaceTheme.success)
+                                    .contentTransition(store.shouldReduceMotion ? .identity : .numericText())
+                            }
+                            Text(lang == .ar
+                                 ? "المحدد حاليًا: \(selectedItems.count) عنصر (\(StorageUnits.format(selectedTotal, system: sys, decimals: 1)))"
+                                 : "Currently checked: \(selectedItems.count) item(s) (\(StorageUnits.format(selectedTotal, system: sys, decimals: 1)))")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                         Spacer()
-                        StatusPill(text: "\(plan.count) \(lang == .ar ? "عناصر مرتبة بالأقل مخاطرة" : "items, lowest risk first")", color: SpaceTheme.success)
+                        Button {
+                            store.syncDefaultCleanupSelection()
+                        } label: {
+                            Label(lang == .ar ? "تحديد الآمن فقط" : "Select Safe Only", systemImage: "checkmark.shield")
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            store.moveSelectedCleanupItemsToTrash()
+                        } label: {
+                            Label(lang == .ar ? "نقل المحدد لسلة المهملات" : "Move Selected to Trash", systemImage: "trash")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(SpaceTheme.success)
+                        .disabled(store.settings.demoMode || selectedItems.isEmpty)
                     }
                 }
 
-                ForEach(plan) { item in
-                    let reviewed = store.settings.reviewedRecommendationIDs.contains(item.id)
-                    SpaceCard(padding: 15) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(priv ? store.privacy.redactPath(item.title, enabled: true) : item.title).font(.headline)
-                                StatusPill(text: item.risk.label(lang), color: item.risk.color)
-                                if reviewed { StatusPill(text: lang == .ar ? "تمت المراجعة" : "Reviewed", color: SpaceTheme.success, icon: "checkmark") }
-                                Spacer()
-                                Text(StorageUnits.format(item.estimatedBytes, system: sys, decimals: 1)).font(.headline.monospacedDigit())
-                            }
-                            Text(item.reason).font(.callout).foregroundStyle(.secondary)
-                            HStack(spacing: 12) {
-                                Text("\(lang == .ar ? "القياس:" : "Measured:") \(item.lastMeasured.formatted(date: .abbreviated, time: .shortened))")
-                                Text("\(lang == .ar ? "الطريقة:" : "Method:") \(item.officialMethod)")
-                            }.font(.caption).foregroundStyle(.secondary)
-                            HStack(spacing: 10) {
-                                Button(reviewed ? (lang == .ar ? "إلغاء المراجعة" : "Unmark") : (lang == .ar ? "تمت المراجعة" : "Mark Reviewed")) {
-                                    if reviewed { store.settings.reviewedRecommendationIDs.removeAll { $0 == item.id } }
-                                    else { store.settings.reviewedRecommendationIDs.append(item.id) }
-                                }.buttonStyle(.bordered)
-                                Button(lang == .ar ? "حماية المسار" : "Protect Path") {
-                                    if !store.settings.protectedPaths.contains(item.path) { store.settings.protectedPaths.append(item.path) }
-                                }.buttonStyle(.bordered)
-                                Button(lang == .ar ? "تجاهل" : "Ignore") {
-                                    store.settings.ignoredRecommendationIDs.append(item.id)
-                                }.buttonStyle(.plain).foregroundStyle(.secondary)
-                                Spacer()
-                                Button { store.revealInFinder(item.path) } label: { Image(systemName: "arrow.up.forward.square").foregroundStyle(SpaceTheme.primary) }
-                                    .buttonStyle(.plain)
-                                    .disabled(store.settings.demoMode)
-                            }
+                // Section 1: Safe / Guaranteed to Clean (Auto-checked!)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield.fill").foregroundStyle(SpaceTheme.success)
+                        Text(lang == .ar ? "آمن ومضمون للتنظيف (محدد تلقائيًا)" : "Safe & Guaranteed to Clean (Auto-Checked)")
+                            .font(.headline)
+                        StatusPill(text: "\(safeItems.count)", color: SpaceTheme.success)
+                        Spacer()
+                    }
+                    if safeItems.isEmpty {
+                        SpaceCard(padding: 14) {
+                            Text(lang == .ar ? "لا توجد كاشات آمنة خاملة بحاجة للتنظيف حاليًا." : "No idle verified regenerable caches detected right now.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(safeItems) { item in
+                            cleanupRow(item, lang: lang, sys: sys, priv: priv, isGuaranteed: true)
+                        }
+                    }
+                }
+
+                // Section 2: Review Required (NEVER auto-checked!)
+                if !reviewItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(SpaceTheme.warning)
+                            Text(lang == .ar ? "يحتاج مراجعة يدوية (غير محدد تلقائيًا)" : "Review Required (Never Auto-Checked)")
+                                .font(.headline)
+                            StatusPill(text: "\(reviewItems.count)", color: SpaceTheme.warning)
+                            Spacer()
+                        }
+                        ForEach(reviewItems) { item in
+                            cleanupRow(item, lang: lang, sys: sys, priv: priv, isGuaranteed: false)
                         }
                     }
                 }
             }
             .padding(20)
         }
+    }
+
+    private func cleanupRow(_ item: CleanupPlanItem, lang: AppLanguage, sys: UnitSystem, priv: Bool, isGuaranteed: Bool) -> some View {
+        let checked = store.selectedCleanupIDs.contains(item.id)
+        let reviewed = store.settings.reviewedRecommendationIDs.contains(item.id)
+        return SpaceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Button {
+                        store.toggleCleanupSelection(item.id)
+                    } label: {
+                        Image(systemName: checked ? "checkmark.square.fill" : "square")
+                            .font(.title3)
+                            .foregroundStyle(checked ? (isGuaranteed ? SpaceTheme.success : SpaceTheme.warning) : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(checked ? (lang == .ar ? "إلغاء التحديد" : "Uncheck") : (lang == .ar ? "تحديد" : "Check"))
+
+                    Text(priv ? store.privacy.redactPath(item.title, enabled: true) : item.title)
+                        .font(.headline)
+                    StatusPill(
+                        text: isGuaranteed
+                            ? (lang == .ar ? "آمن / مضمون" : "Safe / Guaranteed")
+                            : (lang == .ar ? "مراجعة مطلوبة" : "Review Required"),
+                        color: isGuaranteed ? SpaceTheme.success : SpaceTheme.warning,
+                        icon: isGuaranteed ? "checkmark.shield" : "eye"
+                    )
+                    if item.relatedProcessRunning {
+                        StatusPill(text: lang == .ar ? "أداة نشطة" : "Tool Running", color: SpaceTheme.critical, icon: "bolt.fill")
+                    }
+                    if reviewed {
+                        StatusPill(text: lang == .ar ? "تمت المراجعة" : "Reviewed", color: SpaceTheme.primary, icon: "checkmark")
+                    }
+                    Spacer()
+                    Text(StorageUnits.format(item.estimatedBytes, system: sys, decimals: 1))
+                        .font(.headline.monospacedDigit())
+                        .foregroundStyle(isGuaranteed ? SpaceTheme.success : .primary)
+                }
+                Text(item.reason).font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Text("\(lang == .ar ? "القياس:" : "Measured:") \(item.lastMeasured.formatted(date: .abbreviated, time: .shortened))")
+                    Text("\(lang == .ar ? "الطريقة:" : "Method:") \(item.officialMethod)")
+                }.font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Button(reviewed ? (lang == .ar ? "إلغاء المراجعة" : "Unmark") : (lang == .ar ? "تمت المراجعة" : "Mark Reviewed")) {
+                        if reviewed { store.settings.reviewedRecommendationIDs.removeAll { $0 == item.id } }
+                        else { store.settings.reviewedRecommendationIDs.append(item.id) }
+                    }.buttonStyle(.bordered)
+                    Button(lang == .ar ? "حماية المسار" : "Protect Path") {
+                        if !store.settings.protectedPaths.contains(item.path) {
+                            store.settings.protectedPaths.append(item.path)
+                            store.selectedCleanupIDs.remove(item.id)
+                        }
+                    }.buttonStyle(.bordered)
+                    Button(lang == .ar ? "تجاهل" : "Ignore") {
+                        store.settings.ignoredRecommendationIDs.append(item.id)
+                        store.selectedCleanupIDs.remove(item.id)
+                    }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { store.revealInFinder(item.path) } label: { Image(systemName: "arrow.up.forward.square").foregroundStyle(SpaceTheme.primary) }
+                        .buttonStyle(.plain)
+                        .disabled(store.settings.demoMode)
+                }
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(checked && isGuaranteed ? SpaceTheme.success.opacity(0.40) : .clear, lineWidth: 1)
+        )
     }
 }
 

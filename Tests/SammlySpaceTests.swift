@@ -17,7 +17,7 @@ struct SammlySpaceTests {
     @MainActor
     static func main() throws {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.2-test-\(UUID().uuidString)")
+        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.3-test-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
@@ -242,8 +242,23 @@ struct SammlySpaceTests {
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/.env")), "Sensitive .env flagged")
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/example-recovery-codes.txt")), "Sensitive recovery file flagged")
 
-        // 17. [v4.0.2] Stable release metadata check
-        check(ProductInfo.version == "4.0.2" && ProductInfo.buildNumber == "402" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.2 (Build 402) with no beta tag")
+        // 17. [v4.0.3] Stable release metadata check
+        check(ProductInfo.version == "4.0.3" && ProductInfo.buildNumber == "403" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.3 (Build 403) with no beta tag")
+
+        // 22. [v4.0.3] Cleanup Planner auto-checks ONLY guaranteed-safe idle caches, NEVER review/running/protected items
+        let safeIdle = CleanupPlanItem(id: "safe-idle", title: "Gradle Cache", path: "/tmp/safe-gradle", estimatedBytes: 1_000, category: "Caches", risk: .lowRiskReview, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: false, isGuaranteedSafe: true, relatedProcessRunning: false)
+        let safeBusy = CleanupPlanItem(id: "safe-busy", title: "npm Cache", path: "/tmp/safe-npm", estimatedBytes: 2_000, category: "Caches", risk: .lowRiskReview, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: false, isGuaranteedSafe: true, relatedProcessRunning: true)
+        let safeProtected = CleanupPlanItem(id: "safe-prot", title: "Protected Cache", path: "/tmp/ProtDir/cache", estimatedBytes: 3_000, category: "Caches", risk: .lowRiskReview, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: false, isGuaranteedSafe: true, relatedProcessRunning: false)
+        let reviewLarge = CleanupPlanItem(id: "rev-large", title: "Big Movie.mp4", path: "/tmp/big.mp4", estimatedBytes: 9_000, category: "Media", risk: .requiresVerification, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: false, isGuaranteedSafe: false, relatedProcessRunning: false)
+        let reviewAI = CleanupPlanItem(id: "rev-ai", title: "AI Model", path: "/tmp/model.gguf", estimatedBytes: 8_000, category: "AI Tools", risk: .lowRiskReview, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: false, isGuaranteedSafe: false, relatedProcessRunning: false)
+        let safeHist = CleanupPlanItem(id: "safe-hist", title: "Old Cache", path: "/tmp/old-cache", estimatedBytes: 4_000, category: "Caches", risk: .lowRiskReview, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: true, isGuaranteedSafe: true, relatedProcessRunning: false)
+        let autoIDs = CleanupPlannerEngine.defaultSelectedIDs(
+            from: [safeIdle, safeBusy, safeProtected, reviewLarge, reviewAI, safeHist],
+            protectedPaths: Set(["/tmp/ProtDir"]),
+            ignoredIDs: []
+        )
+        check(autoIDs == Set(["safe-idle"]), "REGRESSION v4.0.3: Cleanup Planner auto-checks ONLY idle guaranteed-safe unprotected caches")
+        check(!autoIDs.contains("rev-large") && !autoIDs.contains("rev-ai") && !autoIDs.contains("safe-busy") && !autoIDs.contains("safe-prot") && !autoIDs.contains("safe-hist"), "REGRESSION v4.0.3: Review, running-tool, protected, and historical items are NEVER auto-checked")
 
         // 21. [v4.0.2] Default scan roots & live APFS System volumes reconciliation
         let defRoots = AppSettings.defaultScanRoots()
@@ -284,7 +299,7 @@ struct SammlySpaceTests {
         check(!relaunched.settings.demoMode && relaunched.demoModeScanPrompt == nil && relaunched.isScanning, "Switch to Real Mode & Scan exits Demo Mode, clears prompt, and launches real scan")
         relaunched.cancelScans(quiet: true)
 
-        print("ALL \(passed) SAMMLY SPACE 4.0.2 TESTS PASSED")
+        print("ALL \(passed) SAMMLY SPACE 4.0.3 TESTS PASSED")
     }
 
     static func createSparseFile(at url: URL, size: Int64) throws {

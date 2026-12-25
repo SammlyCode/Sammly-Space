@@ -1102,6 +1102,9 @@ enum CleanupPlannerEngine {
                 ScanPolicy.isPath(prot, strictlyInside: itemPath)
             }
         }.sorted { lhs, rhs in
+            let lSafe = lhs.isGuaranteedSafe && !lhs.relatedProcessRunning
+            let rSafe = rhs.isGuaranteedSafe && !rhs.relatedProcessRunning
+            if lSafe != rSafe { return lSafe }
             if lhs.risk != rhs.risk {
                 return lhs.risk == .lowRiskReview
             }
@@ -1125,5 +1128,33 @@ enum CleanupPlannerEngine {
             if total >= targetBytes { break }
         }
         return selected
+    }
+
+    /// Returns ONLY verified 100% safe, regenerable, idle, unprotected, non-historical cache IDs for auto-preselection.
+    /// Review-required items (large files, worktrees, AI data, backups, running-tool caches) are NEVER auto-checked.
+    static func defaultSelectedIDs(
+        from candidates: [CleanupPlanItem],
+        protectedPaths: Set<String>,
+        ignoredIDs: Set<String>
+    ) -> Set<String> {
+        let normalizedProtected = protectedPaths.map(ScanPolicy.normalizePath).filter { !$0.isEmpty }
+        var ids = Set<String>()
+        for item in candidates {
+            guard item.isGuaranteedSafe,
+                  !item.relatedProcessRunning,
+                  !item.isHistorical,
+                  item.risk == .lowRiskReview,
+                  !ignoredIDs.contains(item.id) else { continue }
+            let itemPath = ScanPolicy.normalizePath(item.path)
+            guard !itemPath.isEmpty else { continue }
+            let isProtected = normalizedProtected.contains { prot in
+                ScanPolicy.isPath(itemPath, insideOrEqual: prot) ||
+                ScanPolicy.isPath(prot, strictlyInside: itemPath)
+            }
+            if !isProtected {
+                ids.insert(item.id)
+            }
+        }
+        return ids
     }
 }

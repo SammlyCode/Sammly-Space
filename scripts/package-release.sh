@@ -7,8 +7,8 @@ ASSETS="$ROOT/assets"
 DIST_DIR="$ROOT/dist"
 APP_NAME="Sammly Space.app"
 EXPECTED_BUNDLE_ID="com.sammly.mac-storage-manager"
-APP_VERSION="4.0.2"
-APP_BUILD="402"
+APP_VERSION="4.0.3"
+APP_BUILD="403"
 MIN_OS="${MIN_OS:-14.0}"
 ARCH_MODE="${RELEASE_ARCH:-universal}" # universal | arm64 | x86_64
 

@@ -96,23 +96,23 @@ struct GlassSurfaceBackground: View {
         } else {
             ZStack {
                 VisualEffectBackground(
-                    material: role == .sidebar ? .sidebar : .underWindowBackground,
+                    material: role == .sidebar ? .sidebar : .hudWindow,
                     blendingMode: .behindWindow,
-                    state: .followsWindowActiveState
+                    state: .active
                 )
-                // Soft balanced tint so typography & charts keep crisp contrast over any wallpaper
+                // Lightweight tint so wallpaper blurs through richly while text stays razor-sharp
                 switch role {
                 case .sidebar:
                     (scheme == .dark
-                     ? Color(red: 0.050, green: 0.075, blue: 0.145).opacity(0.32)
-                     : Color.white.opacity(0.24))
+                     ? Color(red: 0.045, green: 0.070, blue: 0.140).opacity(0.16)
+                     : Color.white.opacity(0.14))
                 case .detail, .onboarding:
                     LinearGradient(
                         colors: scheme == .dark
-                            ? [Color(red: 0.043, green: 0.070, blue: 0.145).opacity(0.46),
-                               Color(red: 0.032, green: 0.052, blue: 0.112).opacity(0.52)]
-                            : [Color(red: 0.960, green: 0.972, blue: 0.995).opacity(0.44),
-                               Color(red: 0.925, green: 0.945, blue: 0.980).opacity(0.38)],
+                            ? [Color(red: 0.043, green: 0.070, blue: 0.145).opacity(0.18),
+                               Color(red: 0.032, green: 0.052, blue: 0.112).opacity(0.24)]
+                            : [Color(red: 0.960, green: 0.972, blue: 0.995).opacity(0.16),
+                               Color(red: 0.925, green: 0.945, blue: 0.980).opacity(0.14)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -215,6 +215,10 @@ struct WindowGlassConfigurator: NSViewRepresentable {
     fileprivate static func applyGlassFlags(to window: NSWindow, solidFallback: Bool) {
         if window.titlebarAppearsTransparent != true {
             window.titlebarAppearsTransparent = true
+        }
+        // Hide redundant window title so "Sammly Space" never overlaps page headings in LTR or RTL.
+        if window.titleVisibility != .hidden {
+            window.titleVisibility = .hidden
         }
         if solidFallback {
             if !window.isOpaque { window.isOpaque = true }
@@ -806,11 +810,13 @@ struct SpaceMetricCard: View {
     var reduceMotion: Bool = false
     var bounceTrigger: Int = 0
     var isLivePulse: Bool = false
+    var onTap: (() -> Void)? = nil
 
     @State private var isHovered: Bool = false
 
     var body: some View {
-        SpaceCard(padding: 11, fillHeight: true) {
+        let interactive = onTap != nil
+        let cardContent = SpaceCard(padding: 11, fillHeight: true) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Group {
@@ -826,8 +832,13 @@ struct SpaceMetricCard: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tint)
                     .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(isHovered ? 0.24 : 0.16)))
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(isHovered ? 0.26 : 0.16)))
                     Spacer()
+                    if interactive {
+                        Image(systemName: "chevron.forward")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(isHovered ? tint : Color.secondary.opacity(0.6))
+                    }
                 }
                 Text(value)
                     .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -839,7 +850,27 @@ struct SpaceMetricCard: View {
                 Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .onHover { h in isHovered = h }
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(interactive && isHovered ? tint.opacity(0.55) : .clear, lineWidth: 1.2)
+        )
+        .scaleEffect(interactive && isHovered && !reduceMotion ? 1.012 : 1.0)
+        .animation(SpaceTheme.quickEase(reduceMotion: reduceMotion), value: isHovered)
+
+        Group {
+            if let action = onTap {
+                Button(action: action) { cardContent }
+                    .buttonStyle(.plain)
+            } else {
+                cardContent
+            }
+        }
+        .onHover { h in
+            isHovered = h
+            if interactive {
+                if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        }
     }
 }
 

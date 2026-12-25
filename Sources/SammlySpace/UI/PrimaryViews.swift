@@ -43,7 +43,19 @@ struct OverviewView: View {
                                 StatusPill(text: lang == .ar ? "تحليل مجلد واحد" : "Single Folder", color: SpaceTheme.cyan, icon: "folder")
                             }
                             if snap?.coveragePartial == true {
-                                StatusPill(text: lang == .ar ? "تغطية جزئية" : "Partial Coverage", color: SpaceTheme.warning, icon: "exclamationmark.triangle")
+                                Button {
+                                    if (snap?.permissionDeniedCount ?? 0) > 0 && !store.settings.demoMode {
+                                        store.openFullDiskAccessSettings()
+                                    } else {
+                                        store.selectedSection = .settings
+                                        store.selectedSettingsTab = .scanning
+                                    }
+                                } label: {
+                                    StatusPill(text: lang == .ar ? "تغطية جزئية" : "Partial Coverage", color: SpaceTheme.warning, icon: "exclamationmark.triangle")
+                                }
+                                .buttonStyle(.plain)
+                                .help(lang == .ar ? "اضغط لفتح صلاحيات Full Disk Access أو إعدادات الفحص" : "Click to open Full Disk Access or Scanning settings")
+                                .onHover { h in if h { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
                             }
                             if snap?.updateActive == true {
                                 StatusPill(text: lang == .ar ? "تحديث macOS نشط" : "OS Update Active", color: SpaceTheme.warning, icon: "arrow.down.circle")
@@ -301,31 +313,82 @@ struct OverviewView: View {
                         }
                     }
 
-                    // Separate Selected-Folders Category Distribution (NEVER mixed into APFS container ceiling!)
+                    // Separate Selected-Folders Category Distribution (clickable -> opens Storage Explorer!)
                     let catSlices = buildSelectedFolderSlices(snap: snap, lang: lang)
                     if !catSlices.isEmpty {
                         let catTotal = catSlices.reduce(Int64(0)) { $0 + $1.bytes }
-                        SpaceCard(padding: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(lang == .ar ? "توزيع المجلدات المختارة (مستقل عن سعة الحاوية)" : "Selected Folders Distribution (Separate from APFS Container)")
-                                        .font(.callout.weight(.bold))
-                                    Spacer()
-                                    Text(StorageUnits.format(catTotal, system: sys, decimals: 1))
-                                        .font(.caption.monospacedDigit().weight(.bold)).foregroundStyle(.secondary)
+                        Button {
+                            store.selectedSection = .explorer
+                        } label: {
+                            SpaceCard(padding: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(lang == .ar ? "توزيع المجلدات المختارة (مستقل عن سعة الحاوية)" : "Selected Folders Distribution (Separate from APFS Container)")
+                                            .font(.callout.weight(.bold))
+                                        Spacer()
+                                        Text(StorageUnits.format(catTotal, system: sys, decimals: 1))
+                                            .font(.caption.monospacedDigit().weight(.bold)).foregroundStyle(.secondary)
+                                        Image(systemName: "chevron.forward")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(SpaceTheme.primary)
+                                    }
+                                    SegmentedStorageBar(slices: catSlices, totalBytes: catTotal, unitSystem: sys, reduceMotion: store.shouldReduceMotion) { _ in
+                                        store.selectedSection = .explorer
+                                    }
+                                    Text(lang == .ar
+                                         ? "اضغط لفتح مستكشف التخزين • الكتل المشتركة (APFS CoW) قد تمنع استرداد كامل الحجم عند الحذف."
+                                         : "Click to open Storage Explorer • APFS shared blocks (CoW) may reduce byte-for-byte savings.")
+                                        .font(.caption2).foregroundStyle(.secondary)
                                 }
-                                SegmentedStorageBar(slices: catSlices, totalBytes: catTotal, unitSystem: sys, reduceMotion: store.shouldReduceMotion) { _ in
-                                    store.selectedSection = .explorer
-                                }
-                                Text(lang == .ar
-                                     ? "ملاحظة: الكتل المشتركة في APFS (CoW) قد تمنع استرداد كامل الحجم الظاهري عند حذف ملفات متشابهة."
-                                     : "Note: APFS shared blocks (copy-on-write) may prevent full byte-for-byte savings when deleting files.")
-                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                         }
+                        .buttonStyle(.plain)
+                        .onHover { h in if h { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
                     }
 
-                    // Persona-aware KPI row (balanced 4-column grid with native SF Symbol bounce/pulse)
+                    // Guaranteed Safe to Clean Summary Card (verified idle regenerable caches ONLY!)
+                    let safeItems = store.guaranteedSafeCleanupItems
+                    let safeTotal = store.guaranteedSafeCleanupBytes
+                    if safeTotal > 0 {
+                        Button {
+                            store.selectedSection = .cleanupPlanner
+                        } label: {
+                            SpaceCard(padding: 11) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "checkmark.shield.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(SpaceTheme.success)
+                                        .symbolEffect(.pulse, isActive: !store.shouldReduceMotion)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(lang == .ar ? "مساحة مضمونة للتنظيف الآن" : "Guaranteed Safe to Clean")
+                                            .font(.callout.weight(.bold))
+                                        Text(lang == .ar
+                                             ? "\(safeItems.count) كاش مؤكد قابل لإعادة التوليد (Gradle/npm/uv/DerivedData — الأدوات خاملة)"
+                                             : "\(safeItems.count) verified regenerable cache(s) ready to review (related tools are idle)")
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(StorageUnits.format(safeTotal, system: sys, decimals: 1))
+                                        .font(.title3.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(SpaceTheme.success)
+                                        .contentTransition(store.shouldReduceMotion ? .identity : .numericText())
+                                    StatusPill(
+                                        text: lang == .ar ? "مراجعة القائمة" : "Open Planner",
+                                        color: SpaceTheme.success,
+                                        icon: "arrow.forward.circle"
+                                    )
+                                }
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(SpaceTheme.success.opacity(0.42), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { h in if h { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                    }
+
+                    // Persona-aware KPI row (ALL 4 cards interactively link to their sections!)
                     let kpis = buildPersonaKPIs(snap: snap, sys: sys, lang: lang)
                     let hasRunningSvc = snap.services.contains(where: \.running)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 11), count: kpis.count), spacing: 11) {
@@ -338,7 +401,8 @@ struct OverviewView: View {
                                 tint: k.4,
                                 reduceMotion: store.shouldReduceMotion,
                                 bounceTrigger: store.scanCompletionToken,
-                                isLivePulse: (k.3 == "server.rack" && hasRunningSvc) || (k.3 == "sparkles" && !snap.aiTools.isEmpty)
+                                isLivePulse: (k.3 == "server.rack" && hasRunningSvc) || (k.3 == "sparkles" && !snap.aiTools.isEmpty),
+                                onTap: { store.selectedSection = k.5 }
                             )
                         }
                     }
@@ -393,7 +457,8 @@ struct OverviewView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
             .animation(SpaceTheme.spring(reduceMotion: store.shouldReduceMotion), value: store.isScanning)
             .animation(SpaceTheme.spring(reduceMotion: store.shouldReduceMotion), value: store.scanJustCompleted)
         }
@@ -422,24 +487,24 @@ struct OverviewView: View {
         return slices
     }
 
-    private func buildPersonaKPIs(snap: SpaceSnapshot, sys: UnitSystem, lang: AppLanguage) -> [(String, String, String, String, Color)] {
+    private func buildPersonaKPIs(snap: SpaceSnapshot, sys: UnitSystem, lang: AppLanguage) -> [(String, String, String, String, Color, NavSection)] {
         let largeSum = snap.largeFiles.reduce(Int64(0)) { $0 + $1.sizeBytes }
         let aiSum = snap.aiTools.reduce(Int64(0)) { $0 + $1.totalBytes }
         if store.settings.persona.showsDeveloperSections {
             let wtSum = snap.projects.reduce(0) { $0 + $1.worktrees.count }
             let runningSvc = snap.services.filter(\.running).count
             return [
-                (lang == .ar ? "المشاريع" : "Projects", "\(snap.projects.count)", lang == .ar ? "\(wtSum) بيئة عمل جانبية" : "\(wtSum) worktrees", "folder.fill", SpaceTheme.primary),
-                (lang == .ar ? "أدوات AI" : "AI Tools", StorageUnits.format(aiSum, system: sys, decimals: 1), "\(snap.aiTools.count) \(lang == .ar ? "مكتشفة" : "detected")", "sparkles", Color(red: 0.925, green: 0.282, blue: 0.600)),
-                (lang == .ar ? "الملفات الكبيرة" : "Large Files", "\(snap.largeFiles.count)", StorageUnits.format(largeSum, system: sys, decimals: 1), "doc.fill", SpaceTheme.warning),
-                (lang == .ar ? "الخدمات المحلية" : "Services", "\(runningSvc)/\(snap.services.count)", lang == .ar ? "تعمل الآن" : "running", "server.rack", SpaceTheme.success),
+                (lang == .ar ? "المشاريع" : "Projects", "\(snap.projects.count)", lang == .ar ? "\(wtSum) بيئة عمل جانبية" : "\(wtSum) worktrees", "folder.fill", SpaceTheme.primary, .projects),
+                (lang == .ar ? "أدوات AI" : "AI Tools", StorageUnits.format(aiSum, system: sys, decimals: 1), "\(snap.aiTools.count) \(lang == .ar ? "مكتشفة" : "detected")", "sparkles", Color(red: 0.925, green: 0.282, blue: 0.600), .aiTools),
+                (lang == .ar ? "الملفات الكبيرة" : "Large Files", "\(snap.largeFiles.count)", StorageUnits.format(largeSum, system: sys, decimals: 1), "doc.fill", SpaceTheme.warning, .largeAndDuplicates),
+                (lang == .ar ? "الخدمات المحلية" : "Services", "\(runningSvc)/\(snap.services.count)", lang == .ar ? "تعمل الآن" : "running", "server.rack", SpaceTheme.success, .services),
             ]
         } else {
             return [
-                (lang == .ar ? "الوسائط" : "Media", StorageUnits.format(snap.categoryBytes[StorageCategory.media.rawValue] ?? 0, system: sys, decimals: 1), lang == .ar ? "صور وفيديو" : "Photos & Video", "film", Color(red: 0.545, green: 0.361, blue: 0.965)),
-                (lang == .ar ? "التطبيقات" : "Applications", StorageUnits.format(snap.categoryBytes[StorageCategory.applications.rawValue] ?? 0, system: sys, decimals: 1), lang == .ar ? "المجلدات المقاسة" : "Measured apps", "app.fill", SpaceTheme.primary),
-                (lang == .ar ? "الملفات الكبيرة" : "Large Files", "\(snap.largeFiles.count)", StorageUnits.format(largeSum, system: sys, decimals: 1), "doc.fill", SpaceTheme.warning),
-                (lang == .ar ? "عناصر المراجعة" : "Review Plan", "\(snap.cleanupCandidates.count)", lang == .ar ? "قراءة فقط" : "Read-only", "checklist", SpaceTheme.success),
+                (lang == .ar ? "الوسائط" : "Media", StorageUnits.format(snap.categoryBytes[StorageCategory.media.rawValue] ?? 0, system: sys, decimals: 1), lang == .ar ? "صور وفيديو" : "Photos & Video", "film", Color(red: 0.545, green: 0.361, blue: 0.965), .explorer),
+                (lang == .ar ? "التطبيقات" : "Applications", StorageUnits.format(snap.categoryBytes[StorageCategory.applications.rawValue] ?? 0, system: sys, decimals: 1), lang == .ar ? "المجلدات المقاسة" : "Measured apps", "app.fill", SpaceTheme.primary, .explorer),
+                (lang == .ar ? "الملفات الكبيرة" : "Large Files", "\(snap.largeFiles.count)", StorageUnits.format(largeSum, system: sys, decimals: 1), "doc.fill", SpaceTheme.warning, .largeAndDuplicates),
+                (lang == .ar ? "عناصر المراجعة" : "Review Plan", "\(snap.cleanupCandidates.count)", lang == .ar ? "قراءة فقط" : "Read-only", "checklist", SpaceTheme.success, .cleanupPlanner),
             ]
         }
     }

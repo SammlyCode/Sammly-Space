@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.0.3 (Build 403) — Safe Cleanup Pre-Selection, Interactive Overview, Richer Glass & Clean Titlebar
+
+### Enhancements & Fixes
+- **Guaranteed Safe Cleanup (`SafeCacheDetector` + Pre-Selection):**
+  - Automatically detects verified 100% regenerable developer/build caches (`Xcode DerivedData`, `Gradle`, `npm`, `pnpm`, `uv`, `Homebrew`, `pip`, `CocoaPods`, `Yarn`) and verifies related processes are idle before marking them `isGuaranteedSafe`.
+  - Shows a **«Guaranteed Safe to Clean / مساحة مضمونة للتنظيف الآن»** summary card right on `OverviewView` after scans with a direct button to open **Cleanup Planner**.
+  - Inside **Cleanup Planner**, splits items into **Safe & Guaranteed to Clean** (auto-checked by default) and **Review Required** (never auto-checked), with an explicit **Move Selected to Trash** button protected by an `NSAlert` confirmation dialog using recoverable macOS Trash (`trashItem`) and immediate capacity refresh.
+- **Interactive Overview Cards & Badges:**
+  - All 4 KPI cards (`Projects`, `AI Tools`, `Large Files`, `Services` — and Everyday persona cards) are now clickable buttons with hover highlights, chevrons, and pointing-hand cursors jumping straight to their tabs.
+  - `Partial Coverage` badge opens **Full Disk Access** (or Scanning settings) directly; `Selected Folders Distribution` opens **Storage Explorer**.
+- **Richer Native Frosted Glass:** Upgraded detail window vibrancy to `.hudWindow` (`state: .active`, `blendingMode: .behindWindow`) with significantly lighter tint overlays so the desktop wallpaper blurs softly behind crisp, high-contrast glass cards (still honoring `Reduce Transparency` and `Increase Contrast`).
+- **Fixed Window Title Overlap:** Set `window.titleVisibility = .hidden` alongside comfortable top padding so `"Sammly Space"` never collides with the host Mac heading in English LTR or Arabic RTL.
+- **Tests:** Expanded regression suite to **69** passing tests verifying `CleanupPlannerEngine.defaultSelectedIDs` auto-checks only idle guaranteed-safe unprotected caches.
+
 ## 4.0.2 (Build 402) — Default Scan Roots, Real APFS System Volumes & Sidebar Contrast
 
 ### Fixes

@@ -14,8 +14,8 @@ enum ProductInfo {
     static let signatureEN = "Powered by Sammly — sammly.com"
     static let signatureAR = "منتج من صمملي — sammly.com"
     static let repositoryHint = "SammlyCode/Sammly-Space"
-    static let version = "4.0.2"
-    static let buildNumber = "402"
+    static let version = "4.0.3"
+    static let buildNumber = "403"
     static let bundleIdentifier = "com.sammly.mac-storage-manager"
 
     static func displayName(_ lang: AppLanguage) -> String {
@@ -918,6 +918,8 @@ struct CleanupPlanItem: Codable, Equatable, Identifiable {
     var recoveryNote: String
     var lastMeasured: Date
     var isHistorical: Bool = false
+    var isGuaranteedSafe: Bool = false
+    var relatedProcessRunning: Bool = false
 
     init(
         id: String,
@@ -932,7 +934,9 @@ struct CleanupPlanItem: Codable, Equatable, Identifiable {
         officialMethod: String,
         recoveryNote: String,
         lastMeasured: Date,
-        isHistorical: Bool = false
+        isHistorical: Bool = false,
+        isGuaranteedSafe: Bool = false,
+        relatedProcessRunning: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -947,6 +951,8 @@ struct CleanupPlanItem: Codable, Equatable, Identifiable {
         self.recoveryNote = recoveryNote
         self.lastMeasured = lastMeasured
         self.isHistorical = isHistorical
+        self.isGuaranteedSafe = isGuaranteedSafe
+        self.relatedProcessRunning = relatedProcessRunning
     }
 
     init(from decoder: Decoder) throws {
@@ -964,6 +970,8 @@ struct CleanupPlanItem: Codable, Equatable, Identifiable {
         recoveryNote = try c.decode(String.self, forKey: .recoveryNote)
         lastMeasured = try c.decode(Date.self, forKey: .lastMeasured)
         isHistorical = try c.decodeIfPresent(Bool.self, forKey: .isHistorical) ?? false
+        isGuaranteedSafe = try c.decodeIfPresent(Bool.self, forKey: .isGuaranteedSafe) ?? false
+        relatedProcessRunning = try c.decodeIfPresent(Bool.self, forKey: .relatedProcessRunning) ?? false
     }
 }
 

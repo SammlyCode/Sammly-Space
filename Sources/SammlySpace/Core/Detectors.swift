@@ -450,3 +450,106 @@ enum DevToolsDetector {
         return "Unknown"
     }
 }
+
+// MARK: - Verified Safe Regenerable Cache Detector (Strict Idle-Process Guard)
+
+enum SafeCacheDetector {
+    struct Spec {
+        let id: String
+        let title: String
+        let relPath: String
+        let processTokens: [String]
+        let officialMethod: String
+    }
+
+    static let knownSpecs: [Spec] = [
+        Spec(id: "cache-xcode-dd", title: "Xcode DerivedData Cache", relPath: "Library/Developer/Xcode/DerivedData", processTokens: ["Xcode", "xcodebuild"], officialMethod: "Move to Trash or run Xcode → Clean Build Folder."),
+        Spec(id: "cache-gradle", title: "Gradle Build Cache", relPath: ".gradle/caches", processTokens: ["GradleDaemon", "gradle"], officialMethod: "Move to Trash (re-downloads automatically on next build)."),
+        Spec(id: "cache-npm", title: "npm Package Cache", relPath: ".npm/_cacache", processTokens: ["npm"], officialMethod: "npm cache clean --force"),
+        Spec(id: "cache-pnpm-lib", title: "pnpm Store Cache", relPath: "Library/pnpm/store", processTokens: ["pnpm"], officialMethod: "pnpm store prune"),
+        Spec(id: "cache-pnpm-dot", title: "pnpm Store Cache (.pnpm-store)", relPath: ".pnpm-store", processTokens: ["pnpm"], officialMethod: "pnpm store prune"),
+        Spec(id: "cache-uv", title: "uv Python Cache", relPath: ".cache/uv", processTokens: ["uv"], officialMethod: "uv cache clean"),
+        Spec(id: "cache-homebrew", title: "Homebrew Download Cache", relPath: "Library/Caches/Homebrew", processTokens: ["brew"], officialMethod: "brew cleanup"),
+        Spec(id: "cache-pip", title: "pip Download Cache", relPath: "Library/Caches/pip", processTokens: ["pip3", "pip"], officialMethod: "pip cache purge"),
+        Spec(id: "cache-cocoapods", title: "CocoaPods Cache", relPath: "Library/Caches/CocoaPods", processTokens: ["pod"], officialMethod: "pod cache clean --all"),
+        Spec(id: "cache-yarn", title: "Yarn Download Cache", relPath: "Library/Caches/Yarn", processTokens: ["yarn"], officialMethod: "yarn cache clean"),
+    ]
+
+    static func detectAll(
+        policy: ScanPolicy = ScanPolicy(),
+        minBytes: Int64 = 20 * 1_048_576,
+        token: ScanToken = ScanToken(),
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [CleanupPlanItem] {
+        let psOut = VolumeAccountingEngine.runCommandData("/bin/ps", ["-axo", "comm"], timeout: 4.0)
+            .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let procLines = psOut.split(separator: "\n").map { URL(fileURLWithPath: String($0)).lastPathComponent.lowercased() }
+
+        let fm = FileManager.default
+        let now = Date()
+        var results: [CleanupPlanItem] = []
+
+        for spec in knownSpecs {
+            if token.isCancelled { break }
+            let fullURL = home.appendingPathComponent(spec.relPath)
+            let normPath = ScanPolicy.normalizePath(fullURL.path)
+            if policy.isExcluded(normPath) { continue }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: normPath, isDirectory: &isDir), isDir.boolValue else { continue }
+
+            let bytes = measureAllocatedBytes(at: fullURL, policy: policy, token: token, fileLimit: 35_000)
+            guard bytes >= minBytes else { continue }
+
+            let isRunning = spec.processTokens.contains { tok in
+                let needle = tok.lowercased()
+                return procLines.contains { $0 == needle || $0.hasPrefix(needle + "-") }
+            }
+
+            results.append(CleanupPlanItem(
+                id: "safe-\(StableID.of(normPath, length: 12))",
+                title: spec.title,
+                path: normPath,
+                estimatedBytes: bytes,
+                category: "Caches",
+                risk: isRunning ? .requiresVerification : .lowRiskReview,
+                reason: isRunning
+                    ? "Regenerable cache, but a related tool is currently running — close it before cleaning."
+                    : "Verified 100% regenerable cache. Related tool is currently idle.",
+                reproducibility: "100% regenerable automatically",
+                dependencies: isRunning ? "Close active process first" : "Tool is idle",
+                officialMethod: spec.officialMethod,
+                recoveryNote: "No source files, lockfiles, settings, or personal data affected.",
+                lastMeasured: now,
+                isHistorical: false,
+                isGuaranteedSafe: !isRunning,
+                relatedProcessRunning: isRunning
+            ))
+        }
+        return results.sorted { $0.estimatedBytes > $1.estimatedBytes }
+    }
+
+    private static func measureAllocatedBytes(at url: URL, policy: ScanPolicy, token: ScanToken, fileLimit: Int) -> Int64 {
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .totalFileAllocatedSizeKey]
+        guard let en = fm.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [], errorHandler: { _, _ in true }) else {
+            return 0
+        }
+        var total: Int64 = 0
+        var count = 0
+        var done = false
+        while !done {
+            autoreleasepool {
+                guard let f = en.nextObject() as? URL else { done = true; return }
+                if token.isCancelled { done = true; return }
+                if policy.isExcluded(f.path) { en.skipDescendants(); return }
+                count += 1
+                if count > fileLimit { done = true; return }
+                guard let v = try? f.resourceValues(forKeys: keys),
+                      v.isSymbolicLink != true,
+                      v.isRegularFile == true else { return }
+                total += Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+}

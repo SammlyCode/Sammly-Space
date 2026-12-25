@@ -118,6 +118,7 @@ final class AppStore: ObservableObject {
     @Published var windowVisible: Bool = true
     @Published var siblingAlertNames: [String] = []
     @Published var dismissedFDABanner: Bool = false
+    @Published var selectedCleanupIDs: Set<String> = []
 
     let privacy = PrivacyRedactor()
     private let fm = FileManager.default
@@ -145,6 +146,7 @@ final class AppStore: ObservableObject {
             try? fm.createDirectory(at: appSupportDir, withIntermediateDirectories: true)
             loadSettingsWithV2Migration()
             loadRealSnapshots()
+            syncDefaultCleanupSelection()
             refreshVolumes()
             configureMonitorTimer()
             if !settings.demoMode {
@@ -153,7 +155,106 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // Active session computed properties (prevents cross-mode contamination!)
+    var activeCleanupCandidates: [CleanupPlanItem] {
+        currentSnapshot?.cleanupCandidates ?? []
+    }
+
+    var guaranteedSafeCleanupItems: [CleanupPlanItem] {
+        let prot = Set(settings.protectedPaths.map(ScanPolicy.normalizePath).filter { !$0.isEmpty })
+        let ign = Set(settings.ignoredRecommendationIDs)
+        return activeCleanupCandidates.filter { item in
+            guard item.isGuaranteedSafe && !item.relatedProcessRunning && !item.isHistorical && item.risk == .lowRiskReview && !ign.contains(item.id) else { return false }
+            let p = ScanPolicy.normalizePath(item.path)
+            guard !p.isEmpty else { return false }
+            return !prot.contains { pr in ScanPolicy.isPath(p, insideOrEqual: pr) || ScanPolicy.isPath(pr, strictlyInside: p) }
+        }
+    }
+
+    var guaranteedSafeCleanupBytes: Int64 {
+        guaranteedSafeCleanupItems.reduce(0) { $0 + $1.estimatedBytes }
+    }
+
+    func syncDefaultCleanupSelection() {
+        selectedCleanupIDs = CleanupPlannerEngine.defaultSelectedIDs(
+            from: activeCleanupCandidates,
+            protectedPaths: Set(settings.protectedPaths),
+            ignoredIDs: Set(settings.ignoredRecommendationIDs)
+        )
+    }
+
+    func toggleCleanupSelection(_ id: String) {
+        if selectedCleanupIDs.contains(id) {
+            selectedCleanupIDs.remove(id)
+        } else {
+            selectedCleanupIDs.insert(id)
+        }
+    }
+
+    /// Moves ONLY explicitly checked, non-protected items to macOS Trash after explicit NSAlert confirmation.
+    func moveSelectedCleanupItemsToTrash() {
+        guard !settings.demoMode else {
+            statusToast = lang == .ar ? "التنفيذ معطّل في الوضع التجريبي." : "Cleanup execution is disabled in Demo Mode."
+            return
+        }
+        let prot = Set(settings.protectedPaths.map(ScanPolicy.normalizePath).filter { !$0.isEmpty })
+        let targets = activeCleanupCandidates.filter { item in
+            guard selectedCleanupIDs.contains(item.id), !item.isHistorical else { return false }
+            let p = ScanPolicy.normalizePath(item.path)
+            guard !p.isEmpty, fm.fileExists(atPath: p) else { return false }
+            return !prot.contains { pr in ScanPolicy.isPath(p, insideOrEqual: pr) || ScanPolicy.isPath(pr, strictlyInside: p) }
+        }
+        guard !targets.isEmpty else {
+            statusToast = lang == .ar ? "لم يتم تحديد أي عناصر صالحة للنقل." : "No valid items selected."
+            return
+        }
+        let totalBytes = targets.reduce(Int64(0)) { $0 + $1.estimatedBytes }
+        let formattedTotal = StorageUnits.format(totalBytes, system: settings.unitSystem, decimals: 1)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = lang == .ar
+            ? "نقل \(targets.count) عناصر (\(formattedTotal)) إلى سلة المهملات؟"
+            : "Move \(targets.count) item(s) (\(formattedTotal)) to Trash?"
+        let names = targets.prefix(6).map { "• \($0.title)" }.joined(separator: "\n")
+        alert.informativeText = lang == .ar
+            ? "\(names)\n\nسيتم نقل العناصر المحددة فقط إلى سلة المهملات (يمكنك استرجاعها لاحقًا)."
+            : "\(names)\n\nOnly the checked items will be moved to macOS Trash (recoverable)."
+        alert.addButton(withTitle: lang == .ar ? "إلغاء" : "Cancel")
+        alert.addButton(withTitle: lang == .ar ? "نقل لسلة المهملات" : "Move to Trash")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
+        var movedIDs = Set<String>()
+        var failCount = 0
+        for item in targets {
+            let url = URL(fileURLWithPath: ScanPolicy.normalizePath(item.path))
+            do {
+                try fm.trashItem(at: url, resultingItemURL: nil)
+                movedIDs.insert(item.id)
+            } catch {
+                failCount += 1
+            }
+        }
+        selectedCleanupIDs.subtract(movedIDs)
+        if !movedIDs.isEmpty {
+            if let idx = realSnapshots.indices.last {
+                realSnapshots[idx].cleanupCandidates.removeAll { movedIDs.contains($0.id) }
+                persistRealSnapshots()
+            }
+            if var oneShot = realSession.oneShotSnapshot {
+                oneShot.cleanupCandidates.removeAll { movedIDs.contains($0.id) }
+                realSession.oneShotSnapshot = oneShot
+            }
+            refreshLiveVolumeAccounting()
+        }
+        if failCount > 0 {
+            errorBanner = lang == .ar
+                ? "تم نقل \(movedIDs.count) عنصر لسلة المهملات، وفشل \(failCount) عنصر بسبب الصلاحيات."
+                : "Moved \(movedIDs.count) item(s) to Trash; \(failCount) failed due to permissions."
+        } else {
+            statusToast = lang == .ar
+                ? "تم نقل \(movedIDs.count) عنصر (\(formattedTotal)) إلى سلة المهملات بنجاح."
+                : "Moved \(movedIDs.count) item(s) (\(formattedTotal)) to Trash."
+        }
+    }
     var explorerStack: [ExplorerNode] {
         get { settings.demoMode ? demoSession.explorerStack : realSession.explorerStack }
         set {
@@ -298,6 +399,7 @@ final class AppStore: ObservableObject {
         } else {
             refreshLiveVolumeAccounting()
         }
+        syncDefaultCleanupSelection()
         configureMonitorTimer()
     }
 
@@ -643,9 +745,11 @@ final class AppStore: ObservableObject {
             let devTools = devMode ? DevToolsDetector.detectAll() : []
             let services = devMode ? LocalServicesDetector.detectAll() : []
 
-            // Dynamic cleanup candidates using STABLE IDs (no hashValue!) and separating downloadable vs user data!
-            var candidates: [CleanupPlanItem] = []
+            // Dynamic cleanup candidates using STABLE IDs (no hashValue!)
+            // 1. Verified 100% safe regenerable caches (auto-checked ONLY when related process is idle!)
+            var candidates: [CleanupPlanItem] = SafeCacheDetector.detectAll(policy: policy, token: token)
             let now = Date()
+            // 2. AI tool caches/models (always Review Required — NEVER auto-checked!)
             for tool in aiTools where tool.downloadableBytes > 50_000_000 {
                 candidates.append(CleanupPlanItem(
                     id: "ai-\(StableID.of(tool.id, length: 12))",
@@ -772,6 +876,7 @@ final class AppStore: ObservableObject {
                     self.siblingAlertNames = []
                 }
                 self.maybeAlert(freeBytes: snap.accounting.freeUnallocatedBytes)
+                self.syncDefaultCleanupSelection()
                 self.finishScan(cancelled: false)
             }
         }
