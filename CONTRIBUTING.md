@@ -1,6 +1,6 @@
 # Contributing to Sammly Space
 
-Thank you for your interest in contributing to **Sammly Space** (`3.0.0-beta.1`).
+Thank you for your interest in contributing to **Sammly Space** (`3.0.0-beta.2`).
 
 ## Ground Rules
 - Keep Sammly Space **read-only** with respect to user files unless an explicitly designed, opt-in feature is approved by maintainers.

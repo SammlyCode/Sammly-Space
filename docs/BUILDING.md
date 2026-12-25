@@ -47,3 +47,12 @@ swift assets/generate_icons.swift assets
 iconutil -c icns assets/AppIcon.iconset -o assets/AppIcon.icns
 rm -rf assets/AppIcon.iconset
 ```
+
+## Packaging a GitHub Release DMG
+
+```bash
+chmod +x scripts/package-release.sh
+./scripts/package-release.sh
+```
+
+This runs the 54 regression tests, compiles `arm64` and `x86_64`, combines them into a Universal binary via `lipo`, signs ad-hoc (unless `MACOS_SIGN_IDENTITY` is set), builds a compressed UDZO `.dmg` with an `Applications` symlink, and generates `dist/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256` and `dist/SHA256SUMS.txt`.

@@ -1,10 +1,12 @@
 # Build outputs
 .build/
+dist/
 native/.build/
 *.app
 *.dSYM
 *.dmg
 *.zip
+*.sha256
 
 # Local / personal data (never commit)
 *.json.bak

@@ -9,4 +9,4 @@ This matrix explicitly separates **build verification**, **runtime testing**, **
 | English (LTR) & Arabic (RTL) | Yes | Demo Retina screenshots inspected | — | — | Latin paths/branches forced LTR inside RTL layouts. |
 | VoiceOver / Accessibility labels | Compile verified | Manual VoiceOver audit recommended before GA | — | — | Labels added to icon, ring, treemap, and segmented controls. |
 | App Sandbox / Hardened Runtime | Not enabled | Not tested | — | — | Local non-sandboxed utility; never auto-requests Full Disk Access. |
-| Public GitHub Release | Pending owner review | — | — | — | License choice left open for owner. |
+| Public GitHub Release | Ready (`v3.0.0-beta.2`, ad-hoc Universal DMG) | — | Ad-hoc (`-`) | Not notarized | Licensed under Apache-2.0; open via System Settings → Privacy & Security → Open Anyway. |
