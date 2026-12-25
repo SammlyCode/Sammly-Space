@@ -14,8 +14,8 @@ enum ProductInfo {
     static let signatureEN = "Powered by Sammly — sammly.com"
     static let signatureAR = "منتج من صمملي — sammly.com"
     static let repositoryHint = "SammlyCode/Sammly-Space"
-    static let version = "3.0.0-beta.2"
-    static let buildNumber = "301"
+    static let version = "4.0.0"
+    static let buildNumber = "400"
     static let bundleIdentifier = "com.sammly.mac-storage-manager"
 
     static func displayName(_ lang: AppLanguage) -> String {

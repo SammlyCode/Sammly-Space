@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.0.0 (Build 400) — Stable Release
+
+### Highlights
+- **Real Mode by Default:** The app now always launches in **Real Mode** (`demoMode = false`), including after restarts or upgrades from `v3.0.0-beta.2` where `settings.json` previously saved `demoMode: true`. `Demo Mode` is strictly opt-in per session (or via `--render-demo-qa`) and is never persisted across launches.
+- **Instant Live Disk Reading & Unblocked Controls:** On launch in Real Mode, Sammly Space automatically reads live APFS container capacity (`liveVolumeAccounting` + `statfs`) and displays real disk numbers right away before your first folder scan. `Quick Scan` and `Analyze Folder` work immediately on your real Mac.
+- **One-Click Switch from Demo Mode:** Clicking `Quick Scan`, `Full Scan`, or `Analyze Folder` while in Demo Mode now opens a clear, actionable banner with a **«Switch to Real Mode & Scan / التبديل للوضع الحقيقي والفحص الآن»** button. The `Demo Mode` badge in the sidebar, header, and menu bar popover is also clickable for instant switching back to Real Mode.
+- **Native macOS Frosted Glass (Vibrancy):** Replaced opaque backgrounds with native `NSVisualEffectView` (`blendingMode = .behindWindow`) using `.sidebar` for the sidebar and `.underWindowBackground` with balanced tinted overlays for the main canvas. Cards use `.regularMaterial` layered surfaces with crisp `1px` specular gradient borders for high contrast in both Light and Dark modes. Automatically falls back to opaque high-contrast surfaces when **Reduce Transparency** or **Increase Contrast** is enabled in System Settings.
+- **Larger Balanced Default Window & Layout:** Default window size now scales comfortably to ~85% of `visibleFrame` (centered, targeting `1320×860`, minimum `1060×720`) with automatic position/size persistence via `FrameAutosaveName` (`SammlySpaceMainWindow`). Tightened `OverviewView` spacing so the APFS hero card, folder distribution, 4 KPI cards, **Free Space Trend** chart, and **Quick Actions** all fit cleanly without clipping.
+- **Stable Version & Documentation:** Promoted from Beta to stable **`4.0.0`** (`CFBundleVersion = 400`), removed `beta` tags across app UI/scripts/DMG/docs, updated first-launch Gatekeeper instructions with both System Settings and `xattr` Terminal options, added new v4.0.0 regression tests, and regenerated all Retina Demo QA screenshots with the frosted glass design.
+
 ## 3.0.0-beta.2 (Build 301)
 
 ### Release-Blocker Fixes

@@ -76,7 +76,7 @@ struct OnboardingView: View {
             }
             .padding(18)
         }
-        .background(SpaceTheme.canvas(scheme))
+        .background(GlassSurfaceBackground(role: .onboarding).ignoresSafeArea())
         .environment(\.layoutDirection, lang.layoutDirection)
         .environment(\.locale, lang.locale)
     }

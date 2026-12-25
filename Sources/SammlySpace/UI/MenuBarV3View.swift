@@ -22,8 +22,18 @@ struct MenuBarPopoverV3: View {
                 SammlySpaceLogoMark(size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ProductInfo.displayName(lang)).font(.callout.weight(.bold))
-                    Text(store.settings.demoMode ? (lang == .ar ? "وضع تجريبي" : "Demo Data") : ProductInfo.tagline(lang))
+                if store.settings.demoMode {
+                    Button {
+                        store.setDemoMode(false)
+                    } label: {
+                        StatusPill(text: lang == .ar ? "وضع تجريبي" : "Demo Data", color: SpaceTheme.cyan, icon: "eye")
+                    }
+                    .buttonStyle(.plain)
+                    .help(lang == .ar ? "اضغط للتبديل إلى الوضع الحقيقي" : "Click to switch to Real Mode")
+                } else {
+                    Text(ProductInfo.tagline(lang))
                         .font(.caption2).foregroundStyle(.secondary)
+                }
                 }
                 Spacer()
                 StatusPill(text: health.label(lang), color: health.color)

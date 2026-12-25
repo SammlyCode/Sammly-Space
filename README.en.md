@@ -27,38 +27,39 @@
 
 ---
 
-## Direct Download (`v3.0.0-beta.2`)
+## Direct Download (`v4.0.0`)
 
 <p align="center">
-  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg">
-    <img src="https://img.shields.io/badge/⬇%20Direct%20Download%20for%20macOS-(Sammly%20Space%20v3.0.0--beta.2%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Direct Download Sammly Space">
+  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/Sammly-Space-4.0.0-macOS-Universal.dmg">
+    <img src="https://img.shields.io/badge/⬇%20Direct%20Download%20for%20macOS-(Sammly%20Space%20v4.0.0%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Direct Download Sammly Space">
   </a>
 </p>
 
-Download the latest release directly from [GitHub Release `v3.0.0-beta.2`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v3.0.0-beta.2) (or the [latest release page](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
+Download the latest stable release directly from [GitHub Release `v4.0.0`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v4.0.0) (or the [latest release page](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
 
 | Platform | Package | Direct Download | SHA-256 |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** (Apple Silicon & Intel Universal) | Disk Image `.dmg` | [`Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/SHA256SUMS.txt) |
+| **macOS 14+** (Apple Silicon & Intel Universal) | Disk Image `.dmg` | [`Sammly-Space-4.0.0-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/Sammly-Space-4.0.0-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/Sammly-Space-4.0.0-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/SHA256SUMS.txt) |
 
 > **Important signing & runtime disclosures:**
 > - This free, open-source build is **ad-hoc signed (`-`)** and **not notarized by Apple** (no paid Apple Developer account).
-> - **Apple Silicon (`arm64`):** Built, tested, and verified across all 54 regression tests and Demo QA captures on Apple Silicon.
+> - **Apple Silicon (`arm64`):** Built, tested, and verified across all 60 regression tests and Demo QA captures on Apple Silicon.
 > - **Intel (`x86_64`):** Compiled and merged into the Universal Binary via `lipo`; **Intel hardware runtime has not been tested.**
 
 ### Quick Install & First Launch on macOS
 
-1. Click the direct download link above to download `Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`.
+1. Click the direct download link above to download `Sammly-Space-4.0.0-macOS-Universal.dmg`.
 2. *(Optional & recommended)* Verify the SHA-256 checksum against `SHA256SUMS.txt`:
    ```bash
-   shasum -a 256 ~/Downloads/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg
+   shasum -a 256 ~/Downloads/Sammly-Space-4.0.0-macOS-Universal.dmg
    ```
 3. Open the `.dmg` and drag **Sammly Space.app** into **Applications**.
-4. Open **Sammly Space** from **Applications**. Because the open-source build is ad-hoc signed and unnotarized, macOS may show a standard **Gatekeeper** notice on first launch. To open safely without disabling system security:
-   - Click **Done** (or **OK**).
-   - Open **System Settings → Privacy & Security**.
-   - Scroll to the Security section and click **Open Anyway** next to *Sammly Space.app*.
-   - Confirm once — future launches open normally.
+4. **First Launch:** Because the open-source build is ad-hoc signed and unnotarized by Apple, modern macOS does not show **Open Anyway** in the first dialog. Choose either option to open safely without disabling system security:
+   - **Option (1) — System Settings:** Click **Done** on the first dialog, then open **System Settings → Privacy & Security**, click **Open Anyway** next to *Sammly Space.app*, and confirm once.
+   - **Option (2) — Quick Terminal Command:** Run this command once, then launch the app normally:
+     ```bash
+     xattr -dr com.apple.quarantine "/Applications/Sammly Space.app"
+     ```
    - *Note:* Do **not** disable Gatekeeper globally. Sammly Space never requires `Full Disk Access`.
 
 ---
@@ -79,6 +80,8 @@ Download the latest release directly from [GitHub Release `v3.0.0-beta.2`](https
 
 ## Key Features
 
+- **Real Mode by Default & Instant Switching:** Always launches in **Real Mode** with automatic live disk capacity reading and immediately active `Quick Scan` and `Analyze Folder` controls. Demo Mode is opt-in per session with a clickable badge and a one-click banner button to switch straight to Real Mode & scan.
+- **Native macOS Frosted Glass (Vibrancy):** True `NSVisualEffectView` (`.behindWindow`) surfaces paired with `.regularMaterial` cards and crisp `1px` specular borders for high contrast in Light and Dark modes, automatically falling back to solid high-contrast surfaces when `Reduce Transparency` or `Increase Contrast` is enabled.
 - **Honest APFS Accounting:** Queries `diskutil apfs list -plist` to reconcile the Data volume, macOS System volumes, container overhead, and free unallocated space separately from selected-folder categories.
 - **Where Did My Space Go? (Space Growth):** Compares strictly compatible snapshots (matching volume, roots, exclusions, scan kind, depth, and file limit), shows exact elapsed span, separates New / Missing / Not Measured items, and supports undoable Ignore on Largest Changes.
 - **Smart Space Goal:** Track a target free-space goal (e.g., 120 GB) alongside a disk health pill and a local daily/weekly forecast.
@@ -189,7 +192,7 @@ Zero third-party packages and no full Xcode required — just macOS 14+ and Appl
 ./scripts/package-release.sh
 ```
 
-See [docs/BUILDING.md](docs/BUILDING.md) and [docs/TESTING.md](docs/TESTING.md) for safe optional install and running the 54 regression tests.
+See [docs/BUILDING.md](docs/BUILDING.md) and [docs/TESTING.md](docs/TESTING.md) for safe optional install and running the 60 regression tests.
 
 ## Documentation
 

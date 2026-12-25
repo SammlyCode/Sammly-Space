@@ -27,38 +27,39 @@
 
 ---
 
-## التحميل المباشر (الإصدار `v3.0.0-beta.2`)
+## التحميل المباشر (الإصدار المستقر `v4.0.0`)
 
 <p align="center">
-  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg">
-    <img src="https://img.shields.io/badge/⬇%20تحميل%20مباشر%20لـ%20macOS-(Sammly%20Space%20v3.0.0--beta.2%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="تحميل مباشر لـ Sammly Space">
+  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/Sammly-Space-4.0.0-macOS-Universal.dmg">
+    <img src="https://img.shields.io/badge/⬇%20تحميل%20مباشر%20لـ%20macOS-(Sammly%20Space%20v4.0.0%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="تحميل مباشر لـ Sammly Space">
   </a>
 </p>
 
-حمّل أحدث إصدار مباشرةً من صفحة [GitHub Release `v3.0.0-beta.2`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v3.0.0-beta.2) (أو [آخر إصدار متاح](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
+حمّل أحدث إصدار مستقر مباشرةً من صفحة [GitHub Release `v4.0.0`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v4.0.0) (أو [آخر إصدار متاح](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
 
 | النظام | الحزمة | رابط التحميل المباشر | التحقق (SHA-256) |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** (Apple Silicon و Intel Universal) | صورة القرص `.dmg` | [`Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/SHA256SUMS.txt) |
+| **macOS 14+** (Apple Silicon و Intel Universal) | صورة القرص `.dmg` | [`Sammly-Space-4.0.0-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/Sammly-Space-4.0.0-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/Sammly-Space-4.0.0-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.0/SHA256SUMS.txt) |
 
 > **إفصاح مهم حول التوقيع والتشغيل:**
 > - هذه الحزمة مجانية ومفتوحة المصدر وموقّعة محليًا بتوقيع **ad-hoc (`-`)** وليست موثّقة سحابيًا لدى Apple (**Unnotarized**) لعدم استخدام حساب Apple Developer مدفوع.
-> - **Apple Silicon (`arm64`):** تم البناء والاختبار والتحقق من جميع الاختبارات الـ 54 ولقطات Demo QA على Apple Silicon.
+> - **Apple Silicon (`arm64`):** تم البناء والاختبار والتحقق من جميع الاختبارات الـ 60 ولقطات Demo QA على Apple Silicon.
 > - **Intel (`x86_64`):** تم تضمين معمارية `x86_64` داخل الملف الموحد (Universal Binary) وتأكيد سلامة الترجمة والدمج بـ `lipo`، **لكن لم يُختبر التشغيل الفعلي على جهاز Intel حقيقي.**
 
 ### خطوات التثبيت السريع والفتح لأول مرة على macOS
 
-1. اضغط على رابط التحميل المباشر أعلاه لتنزيل ملف `Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`.
+1. اضغط على رابط التحميل المباشر أعلاه لتنزيل ملف `Sammly-Space-4.0.0-macOS-Universal.dmg`.
 2. *(اختياري وموصى به)* تحقق من سلامة الملف بمقارنة بصمة SHA-256 مع ملف `SHA256SUMS.txt`:
    ```bash
-   shasum -a 256 ~/Downloads/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg
+   shasum -a 256 ~/Downloads/Sammly-Space-4.0.0-macOS-Universal.dmg
    ```
 3. افتح ملف الـ `.dmg` واسحب أيقونة **Sammly Space.app** إلى مجلد **Applications (التطبيقات)**.
-4. افتح التطبيق من **Applications** لأول مرة. لأن التطبيق مفتوح المصدر وموقّع محليًا (غير موثّق عبر Apple Notarization)، قد يعرض نظام macOS تنبيه **Gatekeeper** المعتاد — ولتشغيله بأمان بدون تعطيل حماية النظام:
-   - اضغط **Done / تم** (أو **OK**).
-   - افتح **إعدادات النظام (System Settings) ← الخصوصية والأمان (Privacy & Security)**.
-   - انزل إلى قسم الأمان واضغط **Open Anyway / الفتح على أي حال** بجانب *Sammly Space.app*.
-   - أكّد الفتح، وسيعمل التطبيق بعد ذلك بشكل طبيعي تمامًا بدون أي تنبيه.
+4. **الفتح لأول مرة:** لأن التطبيق مفتوح المصدر وموقّع محليًا (غير موثّق من Apple)، يمنع macOS الحديث ظهور زر **Open Anyway** في رسالة التحذير الأولى. لفتحه بأمان بدون تعطيل حماية النظام، اختر أحد الخيارين التاليين:
+   - **الخيار (1) — من إعدادات النظام:** اضغط **Done / تم** في الرسالة الأولى، ثم افتح **إعدادات النظام (System Settings) ← الخصوصية والأمان (Privacy & Security)** واضغط **Open Anyway / الفتح على أي حال** بجانب *Sammly Space.app* ثم أكّد الفتح.
+   - **الخيار (2) — أمر Terminal السريع:** شغّل الأمر التالي مرة واحدة ثم افتح التطبيق كالمعتاد:
+     ```bash
+     xattr -dr com.apple.quarantine "/Applications/Sammly Space.app"
+     ```
    - *تنبيه:* **لا** تعطّل Gatekeeper بالكامل، ولا يحتاج التطبيق إلى صلاحية `Full Disk Access`.
 
 ---
@@ -79,6 +80,8 @@
 
 ## أبرز مميزات التطبيق
 
+- **الوضع الحقيقي افتراضيًا مع تبديل فوري:** يفتح التطبيق دائمًا على **الوضع الحقيقي (Real Mode)** لقراءة سعة قرص الماك الفعلية تلقائيًا وتفعيل زري `Quick Scan` و`Analyze Folder` فورًا، ويبقى الوضع التجريبي اختياريًا مع شارة قابلة للضغط وبانر واضح للعودة للفحص الحقيقي بضغطة واحدة.
+- **تصميم زجاجي أصلي لـ macOS (Frosted Glass / Vibrancy):** واجهة `NSVisualEffectView` أصلية (`.behindWindow`) مع بطاقات `.regularMaterial` وحدود مضيئة رفيعة `1px` متباينة في الوضعين الداكن والفاتح، مع رجوع تلقائي لخلفية مصمتة عند تفعيل `Reduce Transparency` أو `Increase Contrast`.
 - **تحليل APFS دقيق ومنفصل:** يقرأ بنية حاوية APFS مباشرةً عبر `diskutil apfs list -plist` لعرض بيانات القرص، وأحجام النظام، والمحجوز (`Overhead`)، والمساحة الحرة بدقة — بشكل منفصل تمامًا عن توزيع المجلدات المختارة.
 - **أين ذهبت مساحتي؟ (Space Growth):** يقارن بين لقطتين متوافقتين فقط (نفس القرص والجذور والاستبعادات ونوع الفحص والعمق) مع توضيح المدة الزمنية الحقيقية، والفصل بين العناصر الجديدة والمختفية وغير المقاسة، وقائمة **أكبر التغييرات** مع خيار تجاهل قابل للتراجع.
 - **هدف المساحة الذكي (Space Goal):** شريط تقدّم واضح لمتابعة هدفك للمساحة الحرة (مثلًا 120 GB) مع مؤشر حالة القرص وتوقّع محلي لمعدل التغيّر اليومي والأسبوعي.
@@ -185,7 +188,7 @@
 # البناء الآمن داخل .build/ فقط (لا يلمس أي تطبيق مثبت)
 ./scripts/build.sh
 
-# تشغيل اختبارات الـ Regression الـ 54
+# تشغيل اختبارات الـ Regression الـ 60
 # (راجع docs/TESTING.md للتفاصيل الكاملة)
 
 # بناء حزمة التوزيع الكاملة Universal DMG + SHA256SUMS.txt داخل dist/

@@ -22,45 +22,62 @@ struct SpaceRootView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if !store.settings.onboardingCompleted {
-            OnboardingView()
-                .frame(minWidth: 820, minHeight: 560)
-        } else {
-            NavigationSplitView {
-                List(visibleSections, selection: $store.selectedSection) { sec in
-                    Label(sec.title(store.lang), systemImage: sec.symbol).tag(sec).padding(.vertical, 2)
-                }
-                .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
-                .safeAreaInset(edge: .top) {
-                    HStack(spacing: 9) {
-                        SammlySpaceLogoMark(size: 30)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(ProductInfo.displayName(store.lang)).font(.callout.weight(.bold))
-                            Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        Spacer()
+        Group {
+            if !store.settings.onboardingCompleted {
+                OnboardingView()
+                    .frame(minWidth: 1060, minHeight: 720)
+            } else {
+                NavigationSplitView {
+                    List(visibleSections, selection: $store.selectedSection) { sec in
+                        Label(sec.title(store.lang), systemImage: sec.symbol)
+                            .tag(sec)
+                            .padding(.vertical, 2)
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                }
-                .safeAreaInset(edge: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if store.settings.demoMode {
-                            StatusPill(text: store.lang == .ar ? "وضع تجريبي" : "Demo Mode", color: SpaceTheme.cyan, icon: "eye")
+                    .scrollContentBackground(.hidden)
+                    .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
+                    .safeAreaInset(edge: .top) {
+                        HStack(spacing: 9) {
+                            SammlySpaceLogoMark(size: 30)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(ProductInfo.displayName(store.lang)).font(.callout.weight(.bold))
+                                Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
                         }
-                        SammlyBrandFooter(lang: store.lang, compact: true)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .safeAreaInset(edge: .bottom) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if store.settings.demoMode {
+                                Button {
+                                    store.setDemoMode(false)
+                                } label: {
+                                    StatusPill(
+                                        text: store.lang == .ar ? "وضع تجريبي • اضغط للوضع الحقيقي" : "Demo Mode • Switch to Real",
+                                        color: SpaceTheme.cyan,
+                                        icon: "eye"
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help(store.lang == .ar ? "اضغط للتبديل الفوري إلى الوضع الحقيقي" : "Click to switch immediately to Real Mode")
+                            }
+                            SammlyBrandFooter(lang: store.lang, compact: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    }
+                    .background(GlassSurfaceBackground(role: .sidebar).ignoresSafeArea())
+                } detail: {
+                    detailContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(GlassSurfaceBackground(role: .detail).ignoresSafeArea())
                 }
-            } detail: {
-                detailContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(SpaceTheme.canvas(scheme))
+                .environment(\.layoutDirection, store.lang.layoutDirection)
+                .environment(\.locale, store.lang.locale)
+                .preferredColorScheme(store.settings.appearance.colorScheme)
             }
-            .environment(\.layoutDirection, store.lang.layoutDirection)
-            .environment(\.locale, store.lang.locale)
-            .preferredColorScheme(store.settings.appearance.colorScheme)
         }
+        .background(WindowGlassConfigurator())
     }
 
     private var visibleSections: [NavSection] {
@@ -109,9 +126,10 @@ struct SammlySpaceApp: App {
 
     var body: some Scene {
         Window(ProductInfo.displayName(store.lang), id: "main-space") {
-            SpaceRootView().environmentObject(store).frame(minWidth: 960, minHeight: 640)
+            SpaceRootView().environmentObject(store).frame(minWidth: 1060, minHeight: 720)
         }
-        .defaultSize(width: 1180, height: 740)
+        .defaultSize(width: 1320, height: 860)
+        .windowResizability(.contentMinSize)
 
         MenuBarExtra(isInserted: Binding(get: { store.settings.menuBarMode != .hidden }, set: { if !$0 { store.settings.menuBarMode = .hidden } })) {
             MenuBarPopoverV3 {
@@ -185,14 +203,19 @@ struct SammlySpaceApp: App {
                                 .padding(.bottom, 4)
                             SammlyBrandFooter(lang: lang, compact: true)
                         }
-                        .padding(12).frame(width: 226).frame(maxHeight: .infinity)
-                        .background(SpaceTheme.sidebar(scheme))
+                        .padding(12).frame(width: 230).frame(maxHeight: .infinity)
+                        .background(GlassSurfaceBackground(role: .sidebar))
                         Rectangle().fill(SpaceTheme.border(scheme)).frame(width: 1)
-                        view.frame(maxWidth: .infinity, maxHeight: .infinity).background(SpaceTheme.canvas(scheme))
+                        view.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(GlassSurfaceBackground(role: .detail))
                     }
+                    .background(QAAmbientBackdrop(scheme: scheme))
                 )
             } else {
-                shell = AnyView(view.background(SpaceTheme.canvas(scheme)))
+                shell = AnyView(
+                    view.background(GlassSurfaceBackground(role: .detail))
+                        .background(QAAmbientBackdrop(scheme: scheme))
+                )
             }
             let wrapped = shell
                 .frame(width: width, height: height)
@@ -214,24 +237,24 @@ struct SammlySpaceApp: App {
         let onb = makeStore(lang: .en, appearance: .dark, onboarded: false)
         let setAbout = makeStore(lang: .ar, appearance: .dark, settingsTab: .about)
 
-        capture(OverviewView().environmentObject(enL), file: "01-overview-light", width: 1220, height: 820, scheme: .light, lang: .en, sidebar: .overview, store: enL)
-        capture(OverviewView().environmentObject(enD), file: "02-overview-dark", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .overview, store: enD)
-        capture(OverviewView().environmentObject(arD), file: "03-overview-arabic", width: 1220, height: 820, scheme: .dark, lang: .ar, sidebar: .overview, store: arD)
+        capture(OverviewView().environmentObject(enL), file: "01-overview-light", width: 1320, height: 860, scheme: .light, lang: .en, sidebar: .overview, store: enL)
+        capture(OverviewView().environmentObject(enD), file: "02-overview-dark", width: 1320, height: 860, scheme: .dark, lang: .en, sidebar: .overview, store: enD)
+        capture(OverviewView().environmentObject(arD), file: "03-overview-arabic", width: 1320, height: 860, scheme: .dark, lang: .ar, sidebar: .overview, store: arD)
         capture(MenuBarPopoverV3(openDashboard: {}).environmentObject(arD), file: "04-menubar-popover", width: 360, height: 396, scheme: .dark, lang: .ar, store: arD)
-        capture(StorageExplorerView(mode: .treemap).environmentObject(enD), file: "05-storage-treemap", width: 1220, height: 740, scheme: .dark, lang: .en, sidebar: .explorer, store: enD)
-        capture(StorageExplorerView(mode: .sunburst).environmentObject(enD), file: "06-storage-sunburst", width: 1220, height: 740, scheme: .dark, lang: .en, sidebar: .explorer, store: enD)
-        capture(SpaceGrowthView().environmentObject(enD), file: "07-space-growth", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .growth, store: enD)
-        capture(AIToolsView().environmentObject(enD), file: "08-ai-tools", width: 1220, height: 740, scheme: .dark, lang: .en, sidebar: .aiTools, store: enD)
-        capture(ProjectsView().environmentObject(enD), file: "09-projects", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .projects, store: enD)
-        capture(DevelopmentView().environmentObject(enD), file: "10-development", width: 1220, height: 680, scheme: .dark, lang: .en, sidebar: .development, store: enD)
-        capture(ServicesView().environmentObject(enD), file: "11-services", width: 1220, height: 540, scheme: .dark, lang: .en, sidebar: .services, store: enD)
-        capture(LargeFilesDuplicatesView().environmentObject(enD), file: "12-duplicates", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .largeAndDuplicates, store: enD)
-        capture(CleanupPlannerView().environmentObject(enD), file: "13-cleanup-planner", width: 1220, height: 840, scheme: .dark, lang: .en, sidebar: .cleanupPlanner, store: enD)
-        capture(HistoryView().environmentObject(enD), file: "14-history", width: 1220, height: 640, scheme: .dark, lang: .en, sidebar: .history, store: enD)
-        capture(SettingsView().environmentObject(enD), file: "15-settings-general", width: 1220, height: 760, scheme: .dark, lang: .en, sidebar: .settings, store: enD)
-        capture(SettingsView().environmentObject(setAbout), file: "16-settings-about-arabic", width: 1220, height: 700, scheme: .dark, lang: .ar, sidebar: .settings, store: setAbout)
-        capture(OverviewView().environmentObject(privD), file: "17-privacy-mode", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .overview, store: privD)
-        capture(OnboardingView(step: 1).environmentObject(onb), file: "18-first-launch", width: 980, height: 660, scheme: .dark, lang: .en, store: onb)
-        print("Rendered 18 beta.2 Demo QA screenshots to \(outDir)")
+        capture(StorageExplorerView(mode: .treemap).environmentObject(enD), file: "05-storage-treemap", width: 1320, height: 780, scheme: .dark, lang: .en, sidebar: .explorer, store: enD)
+        capture(StorageExplorerView(mode: .sunburst).environmentObject(enD), file: "06-storage-sunburst", width: 1320, height: 780, scheme: .dark, lang: .en, sidebar: .explorer, store: enD)
+        capture(SpaceGrowthView().environmentObject(enD), file: "07-space-growth", width: 1320, height: 860, scheme: .dark, lang: .en, sidebar: .growth, store: enD)
+        capture(AIToolsView().environmentObject(enD), file: "08-ai-tools", width: 1320, height: 780, scheme: .dark, lang: .en, sidebar: .aiTools, store: enD)
+        capture(ProjectsView().environmentObject(enD), file: "09-projects", width: 1320, height: 860, scheme: .dark, lang: .en, sidebar: .projects, store: enD)
+        capture(DevelopmentView().environmentObject(enD), file: "10-development", width: 1320, height: 720, scheme: .dark, lang: .en, sidebar: .development, store: enD)
+        capture(ServicesView().environmentObject(enD), file: "11-services", width: 1320, height: 600, scheme: .dark, lang: .en, sidebar: .services, store: enD)
+        capture(LargeFilesDuplicatesView().environmentObject(enD), file: "12-duplicates", width: 1320, height: 860, scheme: .dark, lang: .en, sidebar: .largeAndDuplicates, store: enD)
+        capture(CleanupPlannerView().environmentObject(enD), file: "13-cleanup-planner", width: 1320, height: 860, scheme: .dark, lang: .en, sidebar: .cleanupPlanner, store: enD)
+        capture(HistoryView().environmentObject(enD), file: "14-history", width: 1320, height: 680, scheme: .dark, lang: .en, sidebar: .history, store: enD)
+        capture(SettingsView().environmentObject(enD), file: "15-settings-general", width: 1320, height: 780, scheme: .dark, lang: .en, sidebar: .settings, store: enD)
+        capture(SettingsView().environmentObject(setAbout), file: "16-settings-about-arabic", width: 1320, height: 720, scheme: .dark, lang: .ar, sidebar: .settings, store: setAbout)
+        capture(OverviewView().environmentObject(privD), file: "17-privacy-mode", width: 1320, height: 860, scheme: .dark, lang: .en, sidebar: .overview, store: privD)
+        capture(OnboardingView(step: 1).environmentObject(onb), file: "18-first-launch", width: 1060, height: 720, scheme: .dark, lang: .en, store: onb)
+        print("Rendered 18 Sammly Space v\(ProductInfo.version) Demo QA screenshots to \(outDir)")
     }
 }

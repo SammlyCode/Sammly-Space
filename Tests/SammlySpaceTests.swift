@@ -17,7 +17,7 @@ struct SammlySpaceTests {
     @MainActor
     static func main() throws {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-beta2-test-\(UUID().uuidString)")
+        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.0-test-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
@@ -242,7 +242,35 @@ struct SammlySpaceTests {
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/.env")), "Sensitive .env flagged")
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/example-recovery-codes.txt")), "Sensitive recovery file flagged")
 
-        print("ALL \(passed) SAMMLY SPACE BETA.2 TESTS PASSED")
+        // 17. [v4.0.0] Stable release metadata check
+        check(ProductInfo.version == "4.0.0" && ProductInfo.buildNumber == "400" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.0 (Build 400) with no beta tag")
+
+        // 18. [v4.0.0] Real Mode default & never persisting demoMode=true across relaunch
+        let modeDir = tmp.appendingPathComponent("ModeSupport")
+        try fm.createDirectory(at: modeDir, withIntermediateDirectories: true)
+        var legacyDemoSettings = AppSettings()
+        legacyDemoSettings.onboardingCompleted = true
+        legacyDemoSettings.demoMode = true
+        let legacyData = try JSONEncoder().encode(legacyDemoSettings)
+        try legacyData.write(to: modeDir.appendingPathComponent("settings.json"))
+
+        let relaunched = AppStore(supportDirOverride: modeDir, skipAutoLoad: false)
+        check(relaunched.settings.demoMode == false, "REGRESSION v4.0.0: Fresh/relaunched app ALWAYS starts in Real Mode (demoMode == false), even if old settings.json had demoMode == true")
+        relaunched.setDemoMode(true)
+        let savedJSON = try Data(contentsOf: modeDir.appendingPathComponent("settings.json"))
+        let savedDecoded = try JSONDecoder().decode(AppSettings.self, from: savedJSON)
+        check(savedDecoded.demoMode == false, "REGRESSION v4.0.0: Saving settings never persists demoMode == true across restarts")
+
+        // 19. [v4.0.0] Demo Mode scan prompt & one-click switch to Real Mode & Scan
+        relaunched.runScan(fullDepth: false)
+        check(relaunched.demoModeScanPrompt == .quickScan, "Clicking Quick Scan in Demo Mode raises actionable switch prompt banner")
+        relaunched.analyzeSingleFolderOneShot(preselectedURL: tmp)
+        check(relaunched.demoModeScanPrompt == .analyzeFolder, "Clicking Analyze Folder in Demo Mode raises actionable switch prompt banner")
+        relaunched.switchToRealModeAndScan(fullDepth: false)
+        check(!relaunched.settings.demoMode && relaunched.demoModeScanPrompt == nil && relaunched.isScanning, "Switch to Real Mode & Scan exits Demo Mode, clears prompt, and launches real scan")
+        relaunched.cancelScans(quiet: true)
+
+        print("ALL \(passed) SAMMLY SPACE 4.0.0 TESTS PASSED")
     }
 
     static func createSparseFile(at url: URL, size: Int64) throws {

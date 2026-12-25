@@ -1,5 +1,254 @@
 import AppKit
+import Combine
 import SwiftUI
+
+// MARK: - Live Accessibility Display Preferences (Reduce Transparency & Increase Contrast)
+
+final class AccessibilityDisplayMonitor: ObservableObject {
+    static let shared = AccessibilityDisplayMonitor()
+
+    @Published private(set) var reduceTransparency: Bool
+    @Published private(set) var increaseContrast: Bool
+
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        let ws = NSWorkspace.shared
+        self.reduceTransparency = ws.accessibilityDisplayShouldReduceTransparency
+        self.increaseContrast = ws.accessibilityDisplayShouldIncreaseContrast
+        self.observer = ws.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            let ws = NSWorkspace.shared
+            self.reduceTransparency = ws.accessibilityDisplayShouldReduceTransparency
+            self.increaseContrast = ws.accessibilityDisplayShouldIncreaseContrast
+        }
+    }
+
+    deinit {
+        if let observer = observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+}
+
+// MARK: - Native macOS Frosted Glass (NSVisualEffectView, blendingMode = .behindWindow)
+
+struct VisualEffectBackground: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var state: NSVisualEffectView.State = .active
+    var emphasized: Bool = false
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = material
+        v.blendingMode = blendingMode
+        v.state = state
+        v.isEmphasized = emphasized
+        v.wantsLayer = true
+        return v
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != material { nsView.material = material }
+        if nsView.blendingMode != blendingMode { nsView.blendingMode = blendingMode }
+        if nsView.state != state { nsView.state = state }
+        if nsView.isEmphasized != emphasized { nsView.isEmphasized = emphasized }
+    }
+}
+
+/// Adaptive window background: native NSVisualEffectView when transparency is enabled;
+/// smooth opaque fallback when Reduce Transparency or Increase Contrast is active.
+struct GlassSurfaceBackground: View {
+    enum Role { case sidebar, detail, onboarding }
+
+    let role: Role
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.spaceQARender) private var qa
+    @ObservedObject private var a11y = AccessibilityDisplayMonitor.shared
+
+    private var useSolidFallback: Bool {
+        a11y.reduceTransparency || a11y.increaseContrast
+    }
+
+    var body: some View {
+        if useSolidFallback {
+            switch role {
+            case .sidebar: SpaceTheme.solidSidebar(scheme)
+            case .detail, .onboarding: SpaceTheme.solidCanvas(scheme)
+            }
+        } else if qa {
+            // Headless ImageRenderer cannot paint AppKit NSVisualEffectView, so render an equivalent translucent layer.
+            switch role {
+            case .sidebar:
+                (scheme == .dark ? Color(red: 0.055, green: 0.082, blue: 0.160).opacity(0.68) : Color(red: 0.94, green: 0.96, blue: 0.99).opacity(0.68))
+            case .detail, .onboarding:
+                (scheme == .dark ? Color(red: 0.043, green: 0.067, blue: 0.130).opacity(0.56) : Color(red: 0.965, green: 0.975, blue: 0.995).opacity(0.58))
+            }
+        } else {
+            ZStack {
+                VisualEffectBackground(
+                    material: role == .sidebar ? .sidebar : .underWindowBackground,
+                    blendingMode: .behindWindow,
+                    state: .followsWindowActiveState
+                )
+                // Soft balanced tint so typography & charts keep crisp contrast over any wallpaper
+                switch role {
+                case .sidebar:
+                    (scheme == .dark
+                     ? Color(red: 0.050, green: 0.075, blue: 0.145).opacity(0.32)
+                     : Color.white.opacity(0.24))
+                case .detail, .onboarding:
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color(red: 0.043, green: 0.070, blue: 0.145).opacity(0.46),
+                               Color(red: 0.032, green: 0.052, blue: 0.112).opacity(0.52)]
+                            : [Color(red: 0.960, green: 0.972, blue: 0.995).opacity(0.44),
+                               Color(red: 0.925, green: 0.945, blue: 0.980).opacity(0.38)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Subtle ambient backdrop used exclusively in headless Demo QA renders so frosted layers are visible.
+struct QAAmbientBackdrop: View {
+    let scheme: ColorScheme
+
+    var body: some View {
+        ZStack {
+            if scheme == .dark {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.035, green: 0.058, blue: 0.145),
+                        Color(red: 0.055, green: 0.095, blue: 0.215),
+                        Color(red: 0.028, green: 0.068, blue: 0.165),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [SpaceTheme.primary.opacity(0.42), .clear],
+                    center: .init(x: 0.18, y: 0.16),
+                    startRadius: 20,
+                    endRadius: 520
+                )
+                RadialGradient(
+                    colors: [SpaceTheme.cyan.opacity(0.34), .clear],
+                    center: .init(x: 0.85, y: 0.22),
+                    startRadius: 20,
+                    endRadius: 480
+                )
+                RadialGradient(
+                    colors: [Color(red: 0.43, green: 0.25, blue: 0.92).opacity(0.28), .clear],
+                    center: .init(x: 0.56, y: 0.88),
+                    startRadius: 20,
+                    endRadius: 500
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.84, green: 0.90, blue: 0.99),
+                        Color(red: 0.91, green: 0.94, blue: 0.99),
+                        Color(red: 0.82, green: 0.92, blue: 0.96),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [SpaceTheme.primary.opacity(0.22), .clear],
+                    center: .init(x: 0.15, y: 0.18),
+                    startRadius: 20,
+                    endRadius: 500
+                )
+                RadialGradient(
+                    colors: [SpaceTheme.cyan.opacity(0.24), .clear],
+                    center: .init(x: 0.86, y: 0.78),
+                    startRadius: 20,
+                    endRadius: 480
+                )
+            }
+        }
+    }
+}
+
+/// Configures the hosting NSWindow: comfortable default size (~85% of visibleFrame, centered),
+/// minimum size 1060x720, FrameAutosaveName, and translucent glass window flags.
+struct WindowGlassConfigurator: NSViewRepresentable {
+    var autosaveName: String = "SammlySpaceMainWindow"
+    var minSize: NSSize = NSSize(width: 1060, height: 720)
+    @ObservedObject private var a11y = AccessibilityDisplayMonitor.shared
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ConfiguratorHostView()
+        view.autosaveName = autosaveName
+        view.targetMinSize = minSize
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let window = nsView.window else { return }
+        applyGlassFlags(to: window, solidFallback: a11y.reduceTransparency || a11y.increaseContrast)
+    }
+
+    fileprivate static func applyGlassFlags(to window: NSWindow, solidFallback: Bool) {
+        window.titlebarAppearsTransparent = true
+        if solidFallback {
+            window.isOpaque = true
+            window.backgroundColor = .windowBackgroundColor
+        } else {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+        }
+    }
+
+    private func applyGlassFlags(to window: NSWindow, solidFallback: Bool) {
+        Self.applyGlassFlags(to: window, solidFallback: solidFallback)
+    }
+
+    final class ConfiguratorHostView: NSView {
+        var autosaveName: String = "SammlySpaceMainWindow"
+        var targetMinSize: NSSize = NSSize(width: 1060, height: 720)
+        private weak var configuredWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window = self.window, window !== configuredWindow else { return }
+            configuredWindow = window
+
+            window.minSize = targetMinSize
+            window.contentMinSize = targetMinSize
+
+            let ws = NSWorkspace.shared
+            let solid = ws.accessibilityDisplayShouldReduceTransparency || ws.accessibilityDisplayShouldIncreaseContrast
+            WindowGlassConfigurator.applyGlassFlags(to: window, solidFallback: solid)
+
+            let frameKey = "NSWindow Frame \(autosaveName)"
+            let hasSavedFrame = UserDefaults.standard.string(forKey: frameKey) != nil
+            if !hasSavedFrame {
+                if let screen = window.screen ?? NSScreen.main {
+                    let vf = screen.visibleFrame
+                    let targetW = min(max(targetMinSize.width, min(1320, vf.width * 0.85)), max(targetMinSize.width, vf.width - 24))
+                    let targetH = min(max(targetMinSize.height, min(860, vf.height * 0.85)), max(targetMinSize.height, vf.height - 24))
+                    let originX = vf.minX + (vf.width - targetW) / 2.0
+                    let originY = vf.minY + (vf.height - targetH) / 2.0
+                    window.setFrame(NSRect(x: originX, y: originY, width: targetW, height: targetH), display: true)
+                } else {
+                    window.setContentSize(NSSize(width: 1320, height: 860))
+                    window.center()
+                }
+            }
+            window.setFrameAutosaveName(autosaveName)
+        }
+    }
+}
 
 // MARK: - Brand Design System, Official Circular Sammly Logo & Native Motion Helpers
 
@@ -10,17 +259,34 @@ enum SpaceTheme {
     static let warning = Color(red: 0.961, green: 0.620, blue: 0.043) // #F59E0B
     static let critical = Color(red: 0.937, green: 0.267, blue: 0.267)// #EF4444
 
-    static func canvas(_ scheme: ColorScheme) -> Color {
+    static func solidCanvas(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.043, green: 0.067, blue: 0.125) : Color(red: 0.957, green: 0.965, blue: 0.980)
     }
-    static func sidebar(_ scheme: ColorScheme) -> Color {
+    static func solidSidebar(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.059, green: 0.086, blue: 0.153) : Color(red: 0.925, green: 0.941, blue: 0.969)
     }
-    static func card(_ scheme: ColorScheme) -> Color {
+    static func solidCard(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.086, green: 0.122, blue: 0.204) : Color.white
     }
-    static func border(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+
+    static func canvas(_ scheme: ColorScheme) -> Color { solidCanvas(scheme) }
+    static func sidebar(_ scheme: ColorScheme) -> Color { solidSidebar(scheme) }
+    static func card(_ scheme: ColorScheme) -> Color { solidCard(scheme) }
+    static func border(_ scheme: ColorScheme, highContrast: Bool = false) -> Color {
+        if highContrast {
+            return scheme == .dark ? Color.white.opacity(0.32) : Color.black.opacity(0.24)
+        }
+        return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09)
+    }
+
+    static func glassCardBorder(_ scheme: ColorScheme) -> LinearGradient {
+        LinearGradient(
+            colors: scheme == .dark
+                ? [Color.white.opacity(0.24), Color.white.opacity(0.07)]
+                : [Color.white.opacity(0.88), Color.black.opacity(0.10)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
     }
 
     static func spring(reduceMotion: Bool) -> Animation? {
@@ -167,23 +433,54 @@ struct ScanActivityIcon: View {
 
 struct SpaceCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
-    var padding: CGFloat = 16
+    @Environment(\.spaceQARender) private var qa
+    @ObservedObject private var a11y = AccessibilityDisplayMonitor.shared
+    var padding: CGFloat = 15
     var fillHeight: Bool = false
     @ViewBuilder var content: () -> Content
 
+    private var solidFallback: Bool {
+        a11y.reduceTransparency || a11y.increaseContrast
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content()
             .padding(padding)
             .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(SpaceTheme.card(scheme))
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.24 : 0.045), radius: 10, x: 0, y: 3)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(SpaceTheme.border(scheme), lineWidth: 1)
-            )
+            .background {
+                if solidFallback {
+                    shape
+                        .fill(SpaceTheme.solidCard(scheme))
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06), radius: 8, x: 0, y: 2)
+                } else if qa {
+                    shape
+                        .fill(
+                            scheme == .dark
+                                ? Color(red: 0.082, green: 0.118, blue: 0.210).opacity(0.72)
+                                : Color.white.opacity(0.74)
+                        )
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06), radius: 12, x: 0, y: 4)
+                } else {
+                    shape
+                        .fill(.regularMaterial)
+                        .overlay(
+                            shape.fill(
+                                scheme == .dark
+                                    ? Color(red: 0.075, green: 0.110, blue: 0.195).opacity(0.38)
+                                    : Color.white.opacity(0.46)
+                            )
+                        )
+                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.065), radius: 12, x: 0, y: 4)
+                }
+            }
+            .overlay {
+                if solidFallback {
+                    shape.strokeBorder(SpaceTheme.border(scheme, highContrast: a11y.increaseContrast), lineWidth: 1)
+                } else {
+                    shape.strokeBorder(SpaceTheme.glassCardBorder(scheme), lineWidth: 1)
+                }
+            }
     }
 }
 
@@ -216,24 +513,24 @@ struct SpaceMetricCard: View {
     var reduceMotion: Bool = false
 
     var body: some View {
-        SpaceCard(padding: 13, fillHeight: true) {
-            VStack(alignment: .leading, spacing: 6) {
+        SpaceCard(padding: 11, fillHeight: true) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(tint)
-                        .frame(width: 26, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(0.14)))
+                        .frame(width: 24, height: 24)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(0.16)))
                     Spacer()
                 }
                 Text(value)
-                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(title).font(.callout.weight(.semibold)).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }
     }

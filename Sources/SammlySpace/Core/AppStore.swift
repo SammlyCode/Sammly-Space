@@ -63,6 +63,14 @@ final class PrivacyRedactor {
     }
 }
 
+// MARK: - Demo Mode Action Prompt
+
+enum DemoScanActionKind: Equatable {
+    case quickScan
+    case fullScan
+    case analyzeFolder
+}
+
 // MARK: - Application Store (Strictly Isolated Real vs Demo Sessions, Allowlist Exports)
 
 @MainActor
@@ -90,7 +98,8 @@ final class AppStore: ObservableObject {
     @Published var realSession = ModeSessionState()
     @Published var demoSession = ModeSessionState(duplicateGroups: DemoData.demoDuplicates())
 
-    // Independent lightweight Menu Bar refresh state (never masquerades as a folder scan!)
+    // Independent lightweight Menu Bar & live APFS capacity refresh state (never masquerades as a folder scan!)
+    @Published var liveVolumeAccounting: APFSAccounting? = nil
     @Published var lastMenuBarCheckAt: Date? = nil
     @Published var menuBarFreeBytes: Int64? = nil
     @Published var menuBarUsedFraction: Double? = nil
@@ -100,6 +109,7 @@ final class AppStore: ObservableObject {
     @Published var scanStage: String = ""
     @Published var statusToast: String? = nil
     @Published var errorBanner: String? = nil
+    @Published var demoModeScanPrompt: DemoScanActionKind? = nil
     @Published var windowVisible: Bool = true
     @Published var siblingAlertNames: [String] = []
 
@@ -131,6 +141,9 @@ final class AppStore: ObservableObject {
             loadRealSnapshots()
             refreshVolumes()
             configureMonitorTimer()
+            if !settings.demoMode {
+                refreshLiveVolumeAccounting()
+            }
         }
     }
 
@@ -197,7 +210,12 @@ final class AppStore: ObservableObject {
 
     var activeFreeBytes: Int64? {
         if settings.demoMode { return currentSnapshot?.accounting.freeUnallocatedBytes }
-        return menuBarFreeBytes ?? currentSnapshot?.accounting.freeUnallocatedBytes
+        return menuBarFreeBytes ?? liveVolumeAccounting?.freeUnallocatedBytes ?? currentSnapshot?.accounting.freeUnallocatedBytes
+    }
+
+    var activeAccounting: APFSAccounting? {
+        if settings.demoMode { return currentSnapshot?.accounting }
+        return currentSnapshot?.accounting ?? liveVolumeAccounting
     }
 
     var currentHealth: HealthLevel {
@@ -218,7 +236,7 @@ final class AppStore: ObservableObject {
             if let frac = menuBarUsedFraction {
                 return "\(Int((frac * 100.0).rounded()))%"
             }
-            guard let acc = currentSnapshot?.accounting else { return "" }
+            guard let acc = activeAccounting else { return "" }
             return "\(acc.selectedUsedPercentOfContainer)%"
         }
     }
@@ -230,15 +248,34 @@ final class AppStore: ObservableObject {
         settings.demoMode = enabled
     }
 
+    func switchToRealModeAndScan(fullDepth: Bool = false) {
+        demoModeScanPrompt = nil
+        if settings.demoMode {
+            setDemoMode(false)
+        }
+        runScan(fullDepth: fullDepth)
+    }
+
+    func switchToRealModeAndAnalyzeFolder(preselectedURL: URL? = nil) {
+        demoModeScanPrompt = nil
+        if settings.demoMode {
+            setDemoMode(false)
+        }
+        analyzeSingleFolderOneShot(preselectedURL: preselectedURL)
+    }
+
     private func handleModeSwitch(toDemo: Bool) {
         sessionEpoch &+= 1
         cancelScans(quiet: true)
         statusToast = nil
         errorBanner = nil
+        demoModeScanPrompt = nil
         realSession.resetTransient()
         demoSession.resetTransient()
         if toDemo {
             demoSession.duplicateGroups = DemoData.demoDuplicates()
+        } else {
+            refreshLiveVolumeAccounting()
         }
         configureMonitorTimer()
     }
@@ -252,7 +289,9 @@ final class AppStore: ObservableObject {
         suppressSave = true
         defer { suppressSave = false }
         if let data = try? Data(contentsOf: settingsURL),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+           var decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            // Always launch in Real Mode; Demo Mode is opt-in per session (or via --render-demo-qa).
+            decoded.demoMode = false
             settings = decoded
             return
         }
@@ -267,6 +306,7 @@ final class AppStore: ObservableObject {
         if let u = ud.string(forKey: "sm.unit") {
             migrated.unitSystem = (u == "gb") ? .decimal : .binary
         }
+        migrated.demoMode = false
         migrated.reduceMotionOverride = ud.bool(forKey: "sm.reduceMotion")
         migrated.launchAtLogin = false
         migrated.alertsEnabled = false
@@ -276,7 +316,10 @@ final class AppStore: ObservableObject {
     }
 
     func saveSettings() {
-        guard let data = try? JSONEncoder().encode(settings) else { return }
+        // Never persist demoMode = true across app restarts so users always land in Real Mode.
+        var toSave = settings
+        toSave.demoMode = false
+        guard let data = try? JSONEncoder().encode(toSave) else { return }
         atomicWrite(data: data, to: settingsURL)
     }
 
@@ -312,6 +355,30 @@ final class AppStore: ObservableObject {
 
     func refreshVolumes() {
         availableVolumes = VolumeAccountingEngine.availableVolumes()
+    }
+
+    /// Lightweight real APFS volume reading on launch or mode switch (never saves a fake snapshot to history).
+    func refreshLiveVolumeAccounting() {
+        guard !settings.demoMode else { return }
+        let volPath = settings.selectedVolumePath
+        let epoch = sessionEpoch
+        // Immediate fast statfs update so Menu Bar & Overview numbers appear right away
+        if let cap = VolumeAccountingEngine.quickCapacity(volumePath: volPath) {
+            self.menuBarFreeBytes = cap.freeBytes
+            self.menuBarUsedFraction = cap.usedFraction
+            self.lastMenuBarCheckAt = Date()
+        }
+        Task.detached(priority: .userInitiated) {
+            let acc = VolumeAccountingEngine.inspect(volumePath: volPath)
+            await MainActor.run {
+                guard self.sessionEpoch == epoch, !self.settings.demoMode else { return }
+                guard acc.containerCeilingBytes > 0 else { return }
+                self.liveVolumeAccounting = acc
+                self.menuBarFreeBytes = acc.freeUnallocatedBytes
+                self.menuBarUsedFraction = acc.usedFractionOfContainer
+                self.lastMenuBarCheckAt = Date()
+            }
+        }
     }
 
     /// Independent lightweight capacity refresh for Menu Bar (never writes a fake folder snapshot).
@@ -402,7 +469,8 @@ final class AppStore: ObservableObject {
             chosen = url
         }
         if settings.demoMode {
-            statusToast = lang == .ar ? "وضع التجربة نشط — لا يتم فحص مجلدات حقيقية." : "Demo Mode active — real folders are not scanned."
+            statusToast = nil
+            demoModeScanPrompt = .analyzeFolder
             return
         }
         let target = ScanPolicy.normalizePath(chosen.path)
@@ -439,9 +507,11 @@ final class AppStore: ObservableObject {
 
     func runScan(fullDepth: Bool) {
         if settings.demoMode {
-            statusToast = lang == .ar ? "وضع التجربة نشط — لا يتم فحص القرص الحقيقي." : "Demo Mode active — real disk is not scanned."
+            statusToast = nil
+            demoModeScanPrompt = fullDepth ? .fullScan : .quickScan
             return
         }
+        demoModeScanPrompt = nil
         let roots = settings.scanRoots.map { URL(fileURLWithPath: ScanPolicy.normalizePath($0)) }
         realSession.oneShotSnapshot = nil
         executeScan(
@@ -616,6 +686,7 @@ final class AppStore: ObservableObject {
                 }
                 self.realSession.explorerStack = []
                 self.realSession.selectedExplorerNodeID = nil
+                self.liveVolumeAccounting = snap.accounting
                 self.menuBarFreeBytes = snap.accounting.freeUnallocatedBytes
                 self.menuBarUsedFraction = snap.accounting.usedFractionOfContainer
                 self.lastMenuBarCheckAt = now

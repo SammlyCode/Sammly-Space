@@ -14,15 +14,25 @@ struct OverviewView: View {
         let health = store.currentHealth
 
         SpaceScroll {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 11) {
                 // Header
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
-                            Text(store.privacy.redactDevice(snap?.deviceDisplayName ?? "Mac", enabled: priv))
+                            Text(store.privacy.redactDevice(snap?.deviceDisplayName ?? (Host.current().localizedName ?? "Mac"), enabled: priv))
                                 .font(.title2.weight(.bold))
-                            if snap?.isDemo == true {
-                                StatusPill(text: lang == .ar ? "وضع تجريبي" : "Demo Mode", color: SpaceTheme.cyan, icon: "eye")
+                            if store.settings.demoMode || snap?.isDemo == true {
+                                Button {
+                                    store.setDemoMode(false)
+                                } label: {
+                                    StatusPill(
+                                        text: lang == .ar ? "وضع تجريبي • تبديل للحقيقي" : "Demo Mode • Switch to Real",
+                                        color: SpaceTheme.cyan,
+                                        icon: "eye"
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help(lang == .ar ? "اضغط للتبديل الفوري إلى الوضع الحقيقي" : "Click to switch immediately to Real Mode")
                             }
                             if priv {
                                 StatusPill(text: lang == .ar ? "وضع الخصوصية" : "Privacy Mode", color: SpaceTheme.primary, icon: "lock.shield")
@@ -37,8 +47,18 @@ struct OverviewView: View {
                                 StatusPill(text: lang == .ar ? "تحديث macOS نشط" : "OS Update Active", color: SpaceTheme.warning, icon: "arrow.down.circle")
                             }
                         }
-                        Text(snap.map { "\($0.accounting.selectedVolumeName) • \($0.scanKind.label(lang)) • \($0.timestamp.formatted(date: .abbreviated, time: .shortened))" } ?? (lang == .ar ? "لا يوجد فحص بعد" : "No scan yet"))
-                            .font(.caption).foregroundStyle(.secondary)
+                        if let snap = snap {
+                            Text("\(snap.accounting.selectedVolumeName) • \(snap.scanKind.label(lang)) • \(snap.timestamp.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if let live = store.liveVolumeAccounting, !store.settings.demoMode {
+                            Text(lang == .ar
+                                 ? "\(live.selectedVolumeName) • قراءة حية لسعة القرص • اضغط فحص سريع لتحليل المجلدات"
+                                 : "\(live.selectedVolumeName) • Live disk capacity • Run Quick Scan to analyze folders")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(lang == .ar ? "لا يوجد فحص بعد" : "No scan yet")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
 
@@ -70,6 +90,51 @@ struct OverviewView: View {
                     .disabled(store.isScanning)
                 }
 
+                // Actionable Demo Mode scan prompt banner (never traps the user in a passive message!)
+                if store.settings.demoMode, let prompt = store.demoModeScanPrompt {
+                    SpaceCard(padding: 12) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "eye.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(SpaceTheme.cyan)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lang == .ar ? "أنت الآن في الوضع التجريبي (Demo Mode)" : "You are currently in Demo Mode")
+                                    .font(.callout.weight(.semibold))
+                                Text(prompt == .analyzeFolder
+                                     ? (lang == .ar ? "لتحليل مجلد حقيقي من جهازك، بدّل إلى الوضع الحقيقي." : "Switch to Real Mode to analyze a real folder on your Mac.")
+                                     : (lang == .ar ? "لا يتم فحص القرص الحقيقي في الوضع التجريبي. بدّل الآن لتشغيل الفحص الفعلي." : "Real disk scans are paused in Demo Mode. Switch now to scan your real Mac."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                if prompt == .analyzeFolder {
+                                    store.switchToRealModeAndAnalyzeFolder()
+                                } else {
+                                    store.switchToRealModeAndScan(fullDepth: prompt == .fullScan)
+                                }
+                            } label: {
+                                Label(
+                                    prompt == .analyzeFolder
+                                        ? (lang == .ar ? "التبديل للوضع الحقيقي وتحليل مجلد" : "Switch to Real Mode & Analyze")
+                                        : (lang == .ar ? "التبديل للوضع الحقيقي والفحص الآن" : "Switch to Real Mode & Scan"),
+                                    systemImage: "arrow.triangle.2.circlepath"
+                                )
+                                .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(SpaceTheme.primary)
+
+                            Button { store.demoModeScanPrompt = nil } label: {
+                                Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(SpaceTheme.cyan.opacity(0.45), lineWidth: 1)
+                    )
+                }
+
                 // Inline banners
                 if let err = store.errorBanner {
                     SpaceCard(padding: 10) {
@@ -97,21 +162,21 @@ struct OverviewView: View {
                     let diff = DiffEngine.compare(current: snap, history: store.activeSnapshots, period: .previous)
 
                     // Hero Card: APFS Container Accounting ONLY (100% mathematically reconciled!)
-                    SpaceCard {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 22) {
+                    SpaceCard(padding: 14) {
+                        VStack(alignment: .leading, spacing: 11) {
+                            HStack(spacing: 20) {
                                 SpaceCapacityRing(
                                     usedFraction: acc.usedFractionOfContainer,
                                     percentInt: acc.selectedUsedPercentOfContainer,
                                     subtitle: lang == .ar ? "مستخدم" : "used",
                                     tint: health.color,
-                                    size: 126, lineWidth: 13,
+                                    size: 106, lineWidth: 11,
                                     reduceMotion: store.shouldReduceMotion
                                 )
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 8) {
                                         Text(StorageUnits.format(acc.freeUnallocatedBytes, system: sys, decimals: 1))
-                                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                                            .font(.system(size: 31, weight: .bold, design: .rounded))
                                             .monospacedDigit()
                                             .contentTransition(store.shouldReduceMotion ? .identity : .numericText())
                                         StatusPill(text: health.label(lang), color: health.color)
@@ -139,7 +204,7 @@ struct OverviewView: View {
                                         let goalBytes = StorageUnits.majorToBytes(goalVal, system: sys)
                                         let remaining = max(0, goalBytes - acc.freeUnallocatedBytes)
                                         let frac = goalBytes > 0 ? min(1.0, Double(acc.freeUnallocatedBytes) / Double(goalBytes)) : 1.0
-                                        VStack(alignment: .leading, spacing: 4) {
+                                        VStack(alignment: .leading, spacing: 3) {
                                             HStack {
                                                 Text(lang == .ar
                                                      ? "هدف المساحة: \(Int(goalVal)) \(StorageUnits.majorLabel(sys))"
@@ -161,9 +226,9 @@ struct OverviewView: View {
                                                         .animation(SpaceTheme.spring(reduceMotion: store.shouldReduceMotion), value: frac)
                                                 }
                                             }
-                                            .frame(height: 6)
+                                            .frame(height: 5)
                                         }
-                                        .padding(.top, 4)
+                                        .padding(.top, 2)
                                     }
                                 }
                                 Spacer()
@@ -179,8 +244,8 @@ struct OverviewView: View {
                     let catSlices = buildSelectedFolderSlices(snap: snap, lang: lang)
                     if !catSlices.isEmpty {
                         let catTotal = catSlices.reduce(Int64(0)) { $0 + $1.bytes }
-                        SpaceCard(padding: 14) {
-                            VStack(alignment: .leading, spacing: 8) {
+                        SpaceCard(padding: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(lang == .ar ? "توزيع المجلدات المختارة (مستقل عن سعة الحاوية)" : "Selected Folders Distribution (Separate from APFS Container)")
                                         .font(.callout.weight(.bold))
@@ -201,16 +266,16 @@ struct OverviewView: View {
 
                     // Persona-aware KPI row (balanced 4-column grid)
                     let kpis = buildPersonaKPIs(snap: snap, sys: sys, lang: lang)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: kpis.count), spacing: 12) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 11), count: kpis.count), spacing: 11) {
                         ForEach(kpis, id: \.0) { k in
                             SpaceMetricCard(title: k.0, value: k.1, detail: k.2, symbol: k.3, tint: k.4, reduceMotion: store.shouldReduceMotion)
                         }
                     }
 
                     // Bottom split: Compact Trend + Quick Actions
-                    HStack(alignment: .top, spacing: 14) {
-                        SpaceCard(fillHeight: true) {
-                            VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 12) {
+                        SpaceCard(padding: 13, fillHeight: true) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(lang == .ar ? "اتجاه المساحة الفارغة" : "Free Space Trend").font(.headline)
                                     Spacer()
@@ -222,25 +287,25 @@ struct OverviewView: View {
                                     Chart(store.activeSnapshots.suffix(8)) { pt in
                                         let val = StorageUnits.majorValue(pt.accounting.freeUnallocatedBytes, system: sys)
                                         AreaMark(x: .value("Date", pt.timestamp, unit: .day), y: .value("Free", val))
-                                            .foregroundStyle(LinearGradient(colors: [SpaceTheme.primary.opacity(0.24), SpaceTheme.cyan.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                                            .foregroundStyle(LinearGradient(colors: [SpaceTheme.primary.opacity(0.28), SpaceTheme.cyan.opacity(0.03)], startPoint: .top, endPoint: .bottom))
                                         LineMark(x: .value("Date", pt.timestamp, unit: .day), y: .value("Free", val))
                                             .foregroundStyle(SpaceTheme.primary)
                                             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                         PointMark(x: .value("Date", pt.timestamp, unit: .day), y: .value("Free", val))
                                             .foregroundStyle(SpaceTheme.cyan)
-                                            .symbolSize(44)
+                                            .symbolSize(42)
                                     }
                                     .chartYAxisLabel(StorageUnits.majorLabel(sys))
-                                    .frame(height: 145)
+                                    .frame(height: 124)
                                 } else {
                                     Text(lang == .ar ? "أجرِ فحصًا ثانيًا لعرض اتجاه التغير." : "Run a second scan to plot free-space trend.")
-                                        .font(.callout).foregroundStyle(.secondary).frame(height: 145, alignment: .center)
+                                        .font(.callout).foregroundStyle(.secondary).frame(height: 124, alignment: .center)
                                 }
                             }
                         }
 
-                        SpaceCard(fillHeight: true) {
-                            VStack(alignment: .leading, spacing: 8) {
+                        SpaceCard(padding: 13, fillHeight: true) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text(lang == .ar ? "إجراءات سريعة" : "Quick Actions").font(.headline)
                                 quickAction(lang == .ar ? "مقارنة الفحوصات" : "Compare Scans", icon: "chart.line.uptrend.xyaxis") { store.selectedSection = .growth }
                                 quickAction(lang == .ar ? "استكشاف المجلدات" : "Explore Folders", icon: "square.grid.3x3") { store.selectedSection = .explorer }
@@ -250,11 +315,14 @@ struct OverviewView: View {
                         }
                         .frame(width: 268)
                     }
+                } else if let liveAcc = store.liveVolumeAccounting, !store.settings.demoMode {
+                    liveDiskOverviewState(acc: liveAcc, sys: sys, lang: lang, health: health)
                 } else {
                     emptyOverviewState(lang)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
         }
     }
 
@@ -306,30 +374,100 @@ struct OverviewView: View {
     private func quickAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon).foregroundStyle(SpaceTheme.primary).frame(width: 20)
+                Image(systemName: icon).foregroundStyle(SpaceTheme.primary).frame(width: 18)
                 Text(title).font(.callout.weight(.medium))
                 Spacer()
                 Image(systemName: "chevron.forward").font(.caption2).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.11)))
         }
         .buttonStyle(.plain)
+    }
+
+    private func liveDiskOverviewState(acc: APFSAccounting, sys: UnitSystem, lang: AppLanguage, health: HealthLevel) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SpaceCard(padding: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 22) {
+                        SpaceCapacityRing(
+                            usedFraction: acc.usedFractionOfContainer,
+                            percentInt: acc.selectedUsedPercentOfContainer,
+                            subtitle: lang == .ar ? "مستخدم" : "used",
+                            tint: health.color,
+                            size: 112, lineWidth: 12,
+                            reduceMotion: store.shouldReduceMotion
+                        )
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(StorageUnits.format(acc.freeUnallocatedBytes, system: sys, decimals: 1))
+                                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                StatusPill(text: health.label(lang), color: health.color)
+                                StatusPill(text: lang == .ar ? "قراءة حية" : "Live Reading", color: SpaceTheme.success, icon: "internaldrive")
+                            }
+                            Text(lang == .ar ? "متاح فعليًا من أصل \(StorageUnits.format(acc.containerCeilingBytes, system: sys, decimals: 1)) (حاوية APFS)" : "Free of \(StorageUnits.format(acc.containerCeilingBytes, system: sys, decimals: 1)) APFS container")
+                                .font(.callout).foregroundStyle(.secondary)
+                            HStack(spacing: 14) {
+                                Text("\(lang == .ar ? "بيانات القرص:" : "Data:") \(StorageUnits.format(acc.selectedVolumeUsedBytes, system: sys, decimals: 1))")
+                                Text("\(lang == .ar ? "أحجام النظام:" : "System volumes:") \(StorageUnits.format(acc.otherVolumesTotalBytes, system: sys, decimals: 1))")
+                                if acc.containerOverheadBytes > 0 {
+                                    Text("\(lang == .ar ? "محجوز APFS:" : "Overhead:") \(StorageUnits.format(acc.containerOverheadBytes, system: sys, decimals: 1))")
+                                }
+                            }
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    Divider()
+                    SegmentedStorageBar(slices: buildAPFSSlices(acc: acc, lang: lang), totalBytes: acc.containerCeilingBytes, unitSystem: sys, reduceMotion: store.shouldReduceMotion)
+                }
+            }
+
+            SpaceCard(padding: 20) {
+                HStack(spacing: 16) {
+                    Image(systemName: "magnifyingglass.circle.fill")
+                        .font(.system(size: 34))
+                        .foregroundStyle(SpaceTheme.primary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(lang == .ar ? "جاهز لتحليل مجلدات جهازك الحقيقية" : "Ready to Analyze Your Real Folders")
+                            .font(.headline)
+                        Text(lang == .ar ? "اضغط «فحص سريع» لإنشاء أول لقطة محفوظة، أو «تحليل مجلد» لفحص أي مجلد منفرد فورًا." : "Click Quick Scan to create your first saved snapshot, or Analyze Folder to inspect any folder right away.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(lang == .ar ? "فحص سريع" : "Quick Scan") {
+                        store.runScan(fullDepth: false)
+                    }
+                    .buttonStyle(.borderedProminent).tint(SpaceTheme.primary)
+                    .disabled(store.isScanning)
+                    Button(lang == .ar ? "تحليل مجلد" : "Analyze Folder") {
+                        store.analyzeSingleFolderOneShot()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isScanning)
+                }
+            }
+        }
     }
 
     private func emptyOverviewState(_ lang: AppLanguage) -> some View {
         SpaceCard(padding: 40) {
             VStack(spacing: 14) {
                 SammlySpaceLogoMark(size: 62)
-                Text(lang == .ar ? "لا توجد قياسات محفوظة بعد" : "No Measurements Yet").font(.title3.weight(.bold))
-                Text(lang == .ar ? "شغّل الفحص الأول أو فعّل الوضع التجريبي لاستكشاف الواجهة." : "Run your first scan or toggle Demo Mode to preview the interface.")
+                Text(lang == .ar ? "جارٍ قراءة سعة القرص الحقيقية..." : "Reading Real Disk Capacity...").font(.title3.weight(.bold))
+                Text(lang == .ar ? "شغّل الفحص الأول أو حلّل مجلدًا محددًا، أو فعّل الوضع التجريبي اختياريًا للاستكشاف." : "Run your first scan, analyze a folder, or optionally preview Demo Mode.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack(spacing: 12) {
                     Button(lang == .ar ? "فحص الآن" : "Scan Now") { store.runScan(fullDepth: false) }
                         .buttonStyle(.borderedProminent).tint(SpaceTheme.primary)
+                    Button(lang == .ar ? "تحليل مجلد" : "Analyze Folder") {
+                        store.analyzeSingleFolderOneShot()
+                    }.buttonStyle(.bordered)
                     Button(lang == .ar ? "تفعيل الوضع التجريبي" : "Try Demo Mode") {
                         store.setDemoMode(true)
-                    }.buttonStyle(.bordered)
+                    }.buttonStyle(.plain).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity)
