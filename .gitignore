@@ -1,0 +1,29 @@
+# Build outputs
+.build/
+native/.build/
+*.app
+*.dSYM
+*.dmg
+*.zip
+
+# Local / personal data (never commit)
+*.json.bak
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+storage-manager/
+*recovery-backup*
+*private-moves*
+*.env
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+
+# Editor / IDE
+.vscode/
+.idea/
+*.xcodeproj/xcuserdata/

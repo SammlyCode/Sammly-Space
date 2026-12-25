@@ -1,0 +1,38 @@
+name: Sammly Space CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build arm64 (build-only)
+        run: ./scripts/build.sh
+
+      - name: Cross-compile check x86_64 (build-only)
+        run: BUILD_ARCH=x86_64 ./scripts/build.sh
+
+      - name: Run Regression Tests
+        run: |
+          TMPB="$(mktemp -d)"
+          swiftc \
+            Sources/SammlySpace/Core/Models.swift \
+            Sources/SammlySpace/Core/DemoData.swift \
+            Sources/SammlySpace/Core/Engines.swift \
+            Sources/SammlySpace/Core/Detectors.swift \
+            Sources/SammlySpace/Core/AppStore.swift \
+            Tests/SammlySpaceTests.swift \
+            -o "$TMPB/sammly-tests" \
+            -O -parse-as-library -swift-version 5 -target arm64-apple-macos14.0 \
+            -framework SwiftUI -framework AppKit -framework Charts \
+            -framework ServiceManagement -framework UserNotifications -framework CryptoKit
+          "$TMPB/sammly-tests"
+          rm -rf "$TMPB"
+
+      - name: Check build script defaults to build-only
+        run: ./scripts/build.sh --help

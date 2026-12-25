@@ -1,0 +1,237 @@
+import AppKit
+import SwiftUI
+
+final class SpaceAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--render-demo-qa") { return }
+        if let bid = Bundle.main.bundleIdentifier {
+            let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bid)
+            if matches.count > 1 {
+                for app in matches where app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                    app.activate(options: [])
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+struct SpaceRootView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if !store.settings.onboardingCompleted {
+            OnboardingView()
+                .frame(minWidth: 820, minHeight: 560)
+        } else {
+            NavigationSplitView {
+                List(visibleSections, selection: $store.selectedSection) { sec in
+                    Label(sec.title(store.lang), systemImage: sec.symbol).tag(sec).padding(.vertical, 2)
+                }
+                .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
+                .safeAreaInset(edge: .top) {
+                    HStack(spacing: 9) {
+                        SammlySpaceLogoMark(size: 30)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(ProductInfo.displayName(store.lang)).font(.callout.weight(.bold))
+                            Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if store.settings.demoMode {
+                            StatusPill(text: store.lang == .ar ? "وضع تجريبي" : "Demo Mode", color: SpaceTheme.cyan, icon: "eye")
+                        }
+                        SammlyBrandFooter(lang: store.lang, compact: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+            } detail: {
+                detailContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(SpaceTheme.canvas(scheme))
+            }
+            .environment(\.layoutDirection, store.lang.layoutDirection)
+            .environment(\.locale, store.lang.locale)
+            .preferredColorScheme(store.settings.appearance.colorScheme)
+        }
+    }
+
+    private var visibleSections: [NavSection] {
+        NavSection.allCases.filter { sec in
+            if !store.settings.developerMode && (sec == .projects || sec == .development || sec == .services || sec == .aiTools) {
+                return false
+            }
+            return true
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch store.selectedSection {
+        case .overview: OverviewView()
+        case .growth: SpaceGrowthView()
+        case .explorer: StorageExplorerView()
+        case .largeAndDuplicates: LargeFilesDuplicatesView()
+        case .aiTools: AIToolsView()
+        case .projects: ProjectsView()
+        case .development: DevelopmentView()
+        case .services: ServicesView()
+        case .cleanupPlanner: CleanupPlannerView()
+        case .history: HistoryView()
+        case .settings: SettingsView()
+        }
+    }
+}
+
+@main
+struct SammlySpaceApp: App {
+    @NSApplicationDelegateAdaptor(SpaceAppDelegate.self) var appDelegate
+    @StateObject private var store = AppStore()
+    @Environment(\.openWindow) private var openWindow
+
+    init() {
+        if let idx = CommandLine.arguments.firstIndex(of: "--render-demo-qa"),
+           idx + 1 < CommandLine.arguments.count {
+            let outDir = CommandLine.arguments[idx + 1]
+            Task { @MainActor in
+                Self.renderAllDemoQA(to: outDir)
+                exit(0)
+            }
+        }
+    }
+
+    var body: some Scene {
+        Window(ProductInfo.displayName(store.lang), id: "main-space") {
+            SpaceRootView().environmentObject(store).frame(minWidth: 960, minHeight: 640)
+        }
+        .defaultSize(width: 1180, height: 740)
+
+        MenuBarExtra(isInserted: Binding(get: { store.settings.menuBarMode != .hidden }, set: { if !$0 { store.settings.menuBarMode = .hidden } })) {
+            MenuBarPopoverV3 {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: "main-space")
+            }.environmentObject(store)
+        } label: {
+            HStack(spacing: 4) {
+                if let p = Bundle.main.path(forResource: "MenuBarTemplate", ofType: "png"),
+                   let img = NSImage(contentsOfFile: p) {
+                    let _ = { img.isTemplate = true; img.size = NSSize(width: 16, height: 16) }()
+                    Image(nsImage: img)
+                } else {
+                    Image(systemName: "internaldrive")
+                }
+                if !store.menuBarLabelText.isEmpty {
+                    Text(store.menuBarLabelText).monospacedDigit()
+                }
+            }
+        }
+        .menuBarExtraStyle(.window)
+    }
+
+    // Renders sanitized Demo-Mode Retina screenshots using synthetic AppStore (zero personal data!)
+    @MainActor
+    private static func renderAllDemoQA(to outDir: String) {
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+        func makeStore(lang: AppLanguage, appearance: AppearanceMode, privacy: Bool = false, onboarded: Bool = true, settingsTab: SettingsTab = .general, goalGB: Double? = 120) -> AppStore {
+            let st = AppStore(skipAutoLoad: true)
+            st.settings.onboardingCompleted = onboarded
+            st.setDemoMode(true)
+            st.settings.developerMode = true
+            st.settings.language = lang
+            st.settings.appearance = appearance
+            st.settings.privacyMode = privacy
+            st.settings.reduceMotionOverride = true
+            st.settings.unitSystem = .decimal
+            st.settings.smartSpaceGoalGB = goalGB
+            st.selectedSettingsTab = settingsTab
+            return st
+        }
+
+        func capture<V: View>(_ view: V, file: String, width: CGFloat, height: CGFloat, scheme: ColorScheme, lang: AppLanguage, sidebar: NavSection? = nil, store: AppStore) {
+            let shell: AnyView
+            if let active = sidebar {
+                shell = AnyView(
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 9) {
+                                SammlySpaceLogoMark(size: 30)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(ProductInfo.displayName(lang)).font(.callout.weight(.bold))
+                                    Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }.padding(.bottom, 8)
+                            ForEach(NavSection.allCases) { sec in
+                                HStack(spacing: 8) {
+                                    Image(systemName: sec.symbol).frame(width: 18)
+                                        .foregroundStyle(sec == active ? SpaceTheme.primary : .secondary)
+                                    Text(sec.title(lang)).font(.callout.weight(sec == active ? .semibold : .regular))
+                                        .foregroundStyle(sec == active ? .primary : .secondary).lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 9).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(sec == active ? SpaceTheme.primary.opacity(0.14) : .clear))
+                            }
+                            Spacer()
+                            StatusPill(text: lang == .ar ? "وضع تجريبي" : "Demo Mode", color: SpaceTheme.cyan, icon: "eye")
+                                .padding(.bottom, 4)
+                            SammlyBrandFooter(lang: lang, compact: true)
+                        }
+                        .padding(12).frame(width: 226).frame(maxHeight: .infinity)
+                        .background(SpaceTheme.sidebar(scheme))
+                        Rectangle().fill(SpaceTheme.border(scheme)).frame(width: 1)
+                        view.frame(maxWidth: .infinity, maxHeight: .infinity).background(SpaceTheme.canvas(scheme))
+                    }
+                )
+            } else {
+                shell = AnyView(view.background(SpaceTheme.canvas(scheme)))
+            }
+            let wrapped = shell
+                .frame(width: width, height: height)
+                .environment(\.spaceQARender, true)
+                .environment(\.colorScheme, scheme)
+                .environment(\.layoutDirection, lang.layoutDirection)
+                .environment(\.locale, lang.locale)
+            let r = ImageRenderer(content: wrapped)
+            r.scale = 2.0
+            if let cg = r.cgImage, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: "\(outDir)/\(file).png"))
+            }
+        }
+
+        let enL = makeStore(lang: .en, appearance: .light)
+        let enD = makeStore(lang: .en, appearance: .dark)
+        let arD = makeStore(lang: .ar, appearance: .dark)
+        let privD = makeStore(lang: .en, appearance: .dark, privacy: true)
+        let onb = makeStore(lang: .en, appearance: .dark, onboarded: false)
+        let setAbout = makeStore(lang: .ar, appearance: .dark, settingsTab: .about)
+
+        capture(OverviewView().environmentObject(enL), file: "01-overview-light", width: 1220, height: 820, scheme: .light, lang: .en, sidebar: .overview, store: enL)
+        capture(OverviewView().environmentObject(enD), file: "02-overview-dark", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .overview, store: enD)
+        capture(OverviewView().environmentObject(arD), file: "03-overview-arabic", width: 1220, height: 820, scheme: .dark, lang: .ar, sidebar: .overview, store: arD)
+        capture(MenuBarPopoverV3(openDashboard: {}).environmentObject(arD), file: "04-menubar-popover", width: 360, height: 396, scheme: .dark, lang: .ar, store: arD)
+        capture(StorageExplorerView(mode: .treemap).environmentObject(enD), file: "05-storage-treemap", width: 1220, height: 740, scheme: .dark, lang: .en, sidebar: .explorer, store: enD)
+        capture(StorageExplorerView(mode: .sunburst).environmentObject(enD), file: "06-storage-sunburst", width: 1220, height: 740, scheme: .dark, lang: .en, sidebar: .explorer, store: enD)
+        capture(SpaceGrowthView().environmentObject(enD), file: "07-space-growth", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .growth, store: enD)
+        capture(AIToolsView().environmentObject(enD), file: "08-ai-tools", width: 1220, height: 740, scheme: .dark, lang: .en, sidebar: .aiTools, store: enD)
+        capture(ProjectsView().environmentObject(enD), file: "09-projects", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .projects, store: enD)
+        capture(DevelopmentView().environmentObject(enD), file: "10-development", width: 1220, height: 680, scheme: .dark, lang: .en, sidebar: .development, store: enD)
+        capture(ServicesView().environmentObject(enD), file: "11-services", width: 1220, height: 540, scheme: .dark, lang: .en, sidebar: .services, store: enD)
+        capture(LargeFilesDuplicatesView().environmentObject(enD), file: "12-duplicates", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .largeAndDuplicates, store: enD)
+        capture(CleanupPlannerView().environmentObject(enD), file: "13-cleanup-planner", width: 1220, height: 840, scheme: .dark, lang: .en, sidebar: .cleanupPlanner, store: enD)
+        capture(HistoryView().environmentObject(enD), file: "14-history", width: 1220, height: 640, scheme: .dark, lang: .en, sidebar: .history, store: enD)
+        capture(SettingsView().environmentObject(enD), file: "15-settings-general", width: 1220, height: 760, scheme: .dark, lang: .en, sidebar: .settings, store: enD)
+        capture(SettingsView().environmentObject(setAbout), file: "16-settings-about-arabic", width: 1220, height: 700, scheme: .dark, lang: .ar, sidebar: .settings, store: setAbout)
+        capture(OverviewView().environmentObject(privD), file: "17-privacy-mode", width: 1220, height: 820, scheme: .dark, lang: .en, sidebar: .overview, store: privD)
+        capture(OnboardingView(step: 1).environmentObject(onb), file: "18-first-launch", width: 980, height: 660, scheme: .dark, lang: .en, store: onb)
+        print("Rendered 18 beta.2 Demo QA screenshots to \(outDir)")
+    }
+}
