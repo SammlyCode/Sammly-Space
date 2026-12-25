@@ -30,16 +30,16 @@
 ## Direct Download (`v3.0.0-beta.2`)
 
 <p align="center">
-  <a href="https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg">
+  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg">
     <img src="https://img.shields.io/badge/⬇%20Direct%20Download%20for%20macOS-(Sammly%20Space%20v3.0.0--beta.2%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="Direct Download Sammly Space">
   </a>
 </p>
 
-Download the latest release directly from [GitHub Release `v3.0.0-beta.2`](https://github.com/SammlyCom/Sammly-Space/releases/tag/v3.0.0-beta.2) (or the [latest release page](https://github.com/SammlyCom/Sammly-Space/releases/latest)):
+Download the latest release directly from [GitHub Release `v3.0.0-beta.2`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v3.0.0-beta.2) (or the [latest release page](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
 
 | Platform | Package | Direct Download | SHA-256 |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** (Apple Silicon & Intel Universal) | Disk Image `.dmg` | [`Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`](https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/SHA256SUMS.txt) |
+| **macOS 14+** (Apple Silicon & Intel Universal) | Disk Image `.dmg` | [`Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/SHA256SUMS.txt) |
 
 > **Important signing & runtime disclosures:**
 > - This free, open-source build is **ad-hoc signed (`-`)** and **not notarized by Apple** (no paid Apple Developer account).

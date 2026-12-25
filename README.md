@@ -30,16 +30,16 @@
 ## التحميل المباشر (الإصدار `v3.0.0-beta.2`)
 
 <p align="center">
-  <a href="https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg">
+  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg">
     <img src="https://img.shields.io/badge/⬇%20تحميل%20مباشر%20لـ%20macOS-(Sammly%20Space%20v3.0.0--beta.2%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="تحميل مباشر لـ Sammly Space">
   </a>
 </p>
 
-حمّل أحدث إصدار مباشرةً من صفحة [GitHub Release `v3.0.0-beta.2`](https://github.com/SammlyCom/Sammly-Space/releases/tag/v3.0.0-beta.2) (أو [آخر إصدار متاح](https://github.com/SammlyCom/Sammly-Space/releases/latest)):
+حمّل أحدث إصدار مباشرةً من صفحة [GitHub Release `v3.0.0-beta.2`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v3.0.0-beta.2) (أو [آخر إصدار متاح](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
 
 | النظام | الحزمة | رابط التحميل المباشر | التحقق (SHA-256) |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** (Apple Silicon و Intel Universal) | صورة القرص `.dmg` | [`Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`](https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCom/Sammly-Space/releases/download/v3.0.0-beta.2/SHA256SUMS.txt) |
+| **macOS 14+** (Apple Silicon و Intel Universal) | صورة القرص `.dmg` | [`Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/Sammly-Space-3.0.0-beta.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v3.0.0-beta.2/SHA256SUMS.txt) |
 
 > **إفصاح مهم حول التوقيع والتشغيل:**
 > - هذه الحزمة مجانية ومفتوحة المصدر وموقّعة محليًا بتوقيع **ad-hoc (`-`)** وليست موثّقة سحابيًا لدى Apple (**Unnotarized**) لعدم استخدام حساب Apple Developer مدفوع.
