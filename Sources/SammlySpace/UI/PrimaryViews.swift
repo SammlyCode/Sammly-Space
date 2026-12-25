@@ -100,6 +100,20 @@ struct OverviewView: View {
                     .buttonStyle(.borderedProminent).tint(SpaceTheme.primary).disabled(store.isScanning)
 
                     Button {
+                        store.triggerSmartOneClickClean()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .symbolEffect(.pulse, isActive: store.guaranteedSafeCleanupBytes > 0 && !store.shouldReduceMotion)
+                            Text(lang == .ar ? "تنظيف ذكي" : "Smart Clean")
+                        }
+                        .font(.callout.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(SpaceTheme.success)
+                    .disabled(store.isScanning || store.isCleaning)
+
+                    Button {
                         analyzeTapCount &+= 1
                         store.analyzeSingleFolderOneShot()
                     } label: {
@@ -117,6 +131,12 @@ struct OverviewView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isScanning)
+                }
+
+                // Live Cleaning HUD
+                if store.isCleaning {
+                    LiveCleaningHUD()
+                        .transition(store.shouldReduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                 }
 
                 // Live Scanning HUD (radar sweep, live file/byte counters, current folder, progress bar & Cancel)
@@ -346,46 +366,52 @@ struct OverviewView: View {
                         .onHover { h in if h { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
                     }
 
-                    // Guaranteed Safe to Clean Summary Card (verified idle regenerable caches ONLY!)
+                    // Guaranteed Safe to Clean Summary Card (with direct 1-click Clean Selected action!)
                     let safeItems = store.guaranteedSafeCleanupItems
                     let safeTotal = store.guaranteedSafeCleanupBytes
                     if safeTotal > 0 {
-                        Button {
-                            store.selectedSection = .cleanupPlanner
-                        } label: {
-                            SpaceCard(padding: 11) {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "checkmark.shield.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(SpaceTheme.success)
-                                        .symbolEffect(.pulse, isActive: !store.shouldReduceMotion)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(lang == .ar ? "مساحة مضمونة للتنظيف الآن" : "Guaranteed Safe to Clean")
-                                            .font(.callout.weight(.bold))
-                                        Text(lang == .ar
-                                             ? "\(safeItems.count) كاش مؤكد قابل لإعادة التوليد (Gradle/npm/uv/DerivedData — الأدوات خاملة)"
-                                             : "\(safeItems.count) verified regenerable cache(s) ready to review (related tools are idle)")
-                                            .font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text(StorageUnits.format(safeTotal, system: sys, decimals: 1))
-                                        .font(.title3.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(SpaceTheme.success)
-                                        .contentTransition(store.shouldReduceMotion ? .identity : .numericText())
-                                    StatusPill(
-                                        text: lang == .ar ? "مراجعة القائمة" : "Open Planner",
-                                        color: SpaceTheme.success,
-                                        icon: "arrow.forward.circle"
-                                    )
+                        SpaceCard(padding: 11) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "checkmark.shield.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(SpaceTheme.success)
+                                    .symbolEffect(.pulse, isActive: !store.shouldReduceMotion)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(lang == .ar ? "مساحة مضمونة للتنظيف الآن" : "Guaranteed Safe to Clean")
+                                        .font(.callout.weight(.bold))
+                                    Text(lang == .ar
+                                         ? "\(safeItems.count) كاش مؤكد قابل لإعادة التوليد (Gradle/npm/uv/DerivedData — الأدوات خاملة)"
+                                         : "\(safeItems.count) verified regenerable cache(s) ready to clean (related tools are idle)")
+                                        .font(.caption2).foregroundStyle(.secondary)
                                 }
+                                Spacer()
+                                Text(StorageUnits.format(safeTotal, system: sys, decimals: 1))
+                                    .font(.title3.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(SpaceTheme.success)
+                                    .contentTransition(store.shouldReduceMotion ? .identity : .numericText())
+                                Button {
+                                    store.selectedSection = .cleanupPlanner
+                                } label: {
+                                    Text(lang == .ar ? "مراجعة" : "Review")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.bordered)
+                                Button {
+                                    store.syncDefaultCleanupSelection()
+                                    store.moveSelectedCleanupItemsToTrash()
+                                } label: {
+                                    Label(lang == .ar ? "تنظيف الآن" : "Clean Now", systemImage: "trash")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(SpaceTheme.success)
+                                .disabled(store.settings.demoMode || store.isCleaning)
                             }
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(SpaceTheme.success.opacity(0.42), lineWidth: 1)
-                            )
                         }
-                        .buttonStyle(.plain)
-                        .onHover { h in if h { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(SpaceTheme.success.opacity(0.42), lineWidth: 1)
+                        )
                     }
 
                     // Persona-aware KPI row (ALL 4 cards interactively link to their sections!)
@@ -971,6 +997,17 @@ struct StorageExplorerView: View {
                                         }
                                         .buttonStyle(.bordered)
                                     }
+                                    Button {
+                                        store.trashSingleItem(path: sel.path, displayName: sel.name, estimatedBytes: sel.allocatedBytes) {
+                                            store.selectedExplorerNodeID = nil
+                                        }
+                                    } label: {
+                                        Label(lang == .ar ? "نقل لسلة المهملات" : "Move to Trash", systemImage: "trash")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(SpaceTheme.critical)
+                                    .disabled(store.settings.demoMode || store.isCleaning)
                                 }
                             }
                         }
@@ -1066,6 +1103,10 @@ struct LargeFilesDuplicatesView: View {
                     Spacer()
                 }
 
+                if store.isCleaning {
+                    LiveCleaningHUD()
+                }
+
                 SpaceCard {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(lang == .ar ? "الملفات الكبيرة (\(large.count))" : "Large Files (\(large.count))").font(.headline)
@@ -1085,6 +1126,12 @@ struct LargeFilesDuplicatesView: View {
                                 Button { store.revealInFinder(f.path) } label: { Image(systemName: "arrow.up.forward.square").foregroundStyle(SpaceTheme.primary) }
                                     .buttonStyle(.plain)
                                     .disabled(store.settings.demoMode)
+                                Button {
+                                    store.trashSingleItem(path: f.path, displayName: f.name, estimatedBytes: f.sizeBytes)
+                                } label: { Image(systemName: "trash").foregroundStyle(SpaceTheme.critical) }
+                                    .buttonStyle(.plain)
+                                    .disabled(store.settings.demoMode || store.isCleaning)
+                                    .help(lang == .ar ? "نقل لسلة المهملات" : "Move to Trash")
                             }
                             .padding(.vertical, 4)
                             Divider()
@@ -1109,6 +1156,15 @@ struct LargeFilesDuplicatesView: View {
                                     StatusPill(text: "\(g.filePaths.count)x", color: SpaceTheme.warning)
                                     Spacer()
                                     Text(StorageUnits.format(g.apparentReclaimableBytes, system: sys, decimals: 1)).font(.callout.weight(.bold).monospacedDigit())
+                                    Button {
+                                        store.trashDuplicateExtras(in: g)
+                                    } label: {
+                                        Label(lang == .ar ? "إزالة المكررات" : "Trash Extras", systemImage: "trash")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(SpaceTheme.critical)
+                                    .disabled(store.settings.demoMode || store.isCleaning || g.filePaths.count < 2)
                                 }
                                 ForEach(g.filePaths, id: \.self) { fp in
                                     LTRPathText(text: "• \(store.privacy.redactPath(fp, enabled: priv))")

@@ -285,13 +285,255 @@ struct ScanProgressUpdate: Sendable {
     var stage: String
 }
 
+// MARK: - Darwin Parallel POSIX FTS Scanner (Zero-ObjC Stat Path, Universal arm64 + x86_64)
+
+struct FileInodeKey: Hashable {
+    var dev: dev_t
+    var ino: ino_t
+}
+
+struct FTSSumResult {
+    var logicalBytes: Int64 = 0
+    var allocatedBytes: Int64 = 0
+    var fileCount: Int = 0
+    var restricted: Bool = false
+    var hitLimit: Bool = false
+    var ioErrors: Int = 0
+    var categoryTotals: [String: Int64] = [:]
+}
+
+enum ParallelFTSScanner {
+    /// Fast POSIX `fts_open` single-subtree traversal using kernel `stat` directly (zero `URLResourceValues` overhead).
+    static func fastMeasureSubtree(
+        rootPath: String,
+        fileLimit: Int,
+        policy: ScanPolicy,
+        token: ScanToken,
+        seenLock: NSLock? = nil,
+        seenInodes: UnsafeMutablePointer<Set<FileInodeKey>>? = nil,
+        onProgress: ((Int, Int64, String) -> Void)? = nil
+    ) -> FTSSumResult {
+        var res = FTSSumResult()
+        let normRoot = ScanPolicy.normalizePath(rootPath)
+        if token.isCancelled || policy.isExcluded(normRoot) || policy.isInsideGitInternals(normRoot) {
+            return res
+        }
+
+        var localSeen = Set<FileInodeKey>()
+        localSeen.reserveCapacity(1024)
+        var scannedEntries = 0
+        var lastEmit: CFAbsoluteTime = 0
+
+        guard let rootPtr = strdup(normRoot) else {
+            res.ioErrors += 1
+            return res
+        }
+        defer { free(rootPtr) }
+
+        var argv: [UnsafeMutablePointer<CChar>?] = [rootPtr, nil]
+        guard let fts = argv.withUnsafeMutableBufferPointer({ buf in
+            fts_open(buf.baseAddress, FTS_PHYSICAL | FTS_NOCHDIR, nil)
+        }) else {
+            res.restricted = true
+            res.ioErrors += 1
+            return res
+        }
+        defer { fts_close(fts) }
+
+        while let entry = fts_read(fts) {
+            if token.isCancelled {
+                res.hitLimit = true
+                break
+            }
+            let info = Int32(entry.pointee.fts_info)
+            if info == FTS_D {
+                let p = String(cString: entry.pointee.fts_path)
+                if policy.isExcludedPreNormalized(p) || policy.isInsideGitInternals(p) {
+                    fts_set(fts, entry, FTS_SKIP)
+                }
+                continue
+            }
+            if info == FTS_DP || info == FTS_DC { continue }
+            if info == FTS_SL || info == FTS_SLNONE { continue }
+            if info == FTS_DNR || info == FTS_ERR || info == FTS_NS {
+                res.ioErrors += 1
+                if info == FTS_DNR { res.restricted = true }
+                continue
+            }
+            guard info == FTS_F, let sp = entry.pointee.fts_statp else { continue }
+
+            scannedEntries += 1
+            if fileLimit > 0 && scannedEntries > fileLimit {
+                res.hitLimit = true
+                break
+            }
+
+            let p = String(cString: entry.pointee.fts_path)
+            if policy.isExcludedPreNormalized(p) || policy.isInsideGitInternals(p) { continue }
+            if policy.isSensitivePreNormalized(p) { continue }
+
+            let key = FileInodeKey(dev: sp.pointee.st_dev, ino: sp.pointee.st_ino)
+            if let lk = seenLock, let shared = seenInodes {
+                lk.lock()
+                let inserted = shared.pointee.insert(key).inserted
+                lk.unlock()
+                if !inserted { continue }
+            } else if !localSeen.insert(key).inserted {
+                continue
+            }
+
+            let logical = max(0, Int64(sp.pointee.st_size))
+            let blocksAlloc = max(0, Int64(sp.pointee.st_blocks) &* 512)
+            let alloc = (blocksAlloc > 0 || logical == 0) ? blocksAlloc : logical
+            let cat = NativeScannerEngine.classifyCategory(forPath: p)
+
+            res.logicalBytes += logical
+            res.allocatedBytes += alloc
+            res.fileCount += 1
+            res.categoryTotals[cat.rawValue, default: 0] += alloc
+
+            if let cb = onProgress, res.fileCount % 200 == 0 {
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - lastEmit >= 0.08 {
+                    lastEmit = now
+                    cb(res.fileCount, res.allocatedBytes, (p as NSString).deletingLastPathComponent)
+                }
+            }
+        }
+        return res
+    }
+
+    static func measureDirectoryBytes(
+        at url: URL,
+        policy: ScanPolicy = ScanPolicy(),
+        fileLimit: Int = 50_000,
+        token: ScanToken = ScanToken()
+    ) -> Int64 {
+        var st = stat()
+        let path = url.path
+        guard lstat(path, &st) == 0 else { return 0 }
+        let mode = st.st_mode & S_IFMT
+        if mode == S_IFLNK { return 0 }
+        if mode == S_IFREG {
+            let blocks = max(0, Int64(st.st_blocks) &* 512)
+            return blocks > 0 ? blocks : max(0, Int64(st.st_size))
+        }
+        guard mode == S_IFDIR else { return 0 }
+        return fastMeasureSubtree(rootPath: path, fileLimit: fileLimit, policy: policy, token: token).allocatedBytes
+    }
+}
+
+// MARK: - Strict Safe Deletion & Trash Engine (v5.0.0)
+
+enum SafeDeletionEngine {
+    static let forbiddenExactPaths: Set<String> = [
+        "/", "/System", "/Library", "/Applications", "/Users", "/usr", "/bin", "/sbin",
+        "/private", "/var", "/etc", "/dev", "/opt", "/cores", "/Network", "/Volumes",
+    ]
+
+    static func validateDeletable(
+        path rawPath: String,
+        protectedPaths: Set<String>,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> (allowed: Bool, reason: String) {
+        let p = ScanPolicy.normalizePath(rawPath)
+        guard !p.isEmpty else { return (false, "Empty path") }
+
+        if forbiddenExactPaths.contains(p) {
+            return (false, "System directory protected")
+        }
+        for sysPrefix in ["/System", "/usr", "/bin", "/sbin", "/dev", "/cores", "/private/var/db"] {
+            if ScanPolicy.isPath(p, insideOrEqual: sysPrefix) {
+                return (false, "System path protected")
+            }
+        }
+
+        let normHome = ScanPolicy.normalizePath(home.path)
+        if p == normHome {
+            return (false, "Home directory protected")
+        }
+        let topUserDirs = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Library", "Applications", ".ssh", ".gnupg"]
+        for d in topUserDirs {
+            if p == ScanPolicy.normalizePath(home.appendingPathComponent(d).path) {
+                return (false, "Top-level user folder protected")
+            }
+        }
+
+        if p.hasSuffix("/Sammly Space.app") {
+            return (false, "Cannot remove running Sammly Space app")
+        }
+
+        for rawProt in protectedPaths {
+            let prot = ScanPolicy.normalizePath(rawProt)
+            guard !prot.isEmpty else { continue }
+            if ScanPolicy.isPath(p, insideOrEqual: prot) || ScanPolicy.isPath(prot, strictlyInside: p) {
+                return (false, "Matches protected path")
+            }
+        }
+        return (true, "OK")
+    }
+
+    static func trashPaths(
+        _ rawPaths: [String],
+        protectedPaths: Set<String>,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        onProgress: ((Int, Int, String) -> Void)? = nil
+    ) -> (movedPaths: [String], blockedPaths: [String], failedPaths: [String]) {
+        let fm = FileManager.default
+        var moved: [String] = []
+        var blocked: [String] = []
+        var failed: [String] = []
+        let total = rawPaths.count
+
+        for (idx, raw) in rawPaths.enumerated() {
+            let norm = ScanPolicy.normalizePath(raw)
+            onProgress?(idx + 1, total, norm)
+            let check = validateDeletable(path: norm, protectedPaths: protectedPaths, home: home)
+            guard check.allowed else {
+                blocked.append(norm)
+                continue
+            }
+            guard fm.fileExists(atPath: norm) else {
+                failed.append(norm)
+                continue
+            }
+            do {
+                try fm.trashItem(at: URL(fileURLWithPath: norm), resultingItemURL: nil)
+                moved.append(norm)
+            } catch {
+                failed.append(norm)
+            }
+        }
+        return (moved, blocked, failed)
+    }
+
+    static func emptyUserTrash(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> (removedCount: Int, failedCount: Int) {
+        let fm = FileManager.default
+        let trashURL = home.appendingPathComponent(".Trash")
+        guard let items = try? fm.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil, options: []) else {
+            return (0, 0)
+        }
+        var removed = 0
+        var failed = 0
+        for item in items {
+            do {
+                try fm.removeItem(at: item)
+                removed += 1
+            } catch {
+                failed += 1
+            }
+        }
+        return (removed, failed)
+    }
+}
+
 enum NativeScannerEngine {
     static func isSensitivePath(_ url: URL) -> Bool {
         ScanPolicy().isSensitive(url)
     }
 
-    static func classifyCategory(for url: URL) -> StorageCategory {
-        let p = url.path.lowercased()
+    static func classifyCategory(forPath rawPath: String) -> StorageCategory {
+        let p = rawPath.lowercased()
         if p.contains("/applications") || p.hasSuffix(".app") { return .applications }
         if p.contains("/caches") || p.contains("/.cache") || p.contains("deriveddata") { return .caches }
         if p.contains("/.ollama") || p.contains("/.lmstudio") || p.contains("/.codex") || p.contains("/.gemini") || p.contains("/.claude") || p.contains("ai model") { return .aiTools }
@@ -299,6 +541,10 @@ enum NativeScannerEngine {
         if p.contains("/movies") || p.contains("/pictures") || p.contains("/music") || p.contains("/photos") { return .media }
         if p.contains("/documents") || p.contains("/desktop") || p.contains("/downloads") { return .documents }
         return .other
+    }
+
+    static func classifyCategory(for url: URL) -> StorageCategory {
+        classifyCategory(forPath: url.path)
     }
 
     /// Scans one or more roots while counting every unique physical file `(st_dev, st_ino)` EXACTLY ONCE
@@ -311,7 +557,8 @@ enum NativeScannerEngine {
         token: ScanToken = ScanToken(),
         onProgress: ((ScanProgressUpdate) -> Void)? = nil
     ) -> MultiRootScanResult {
-        var seenFileIDs = Set<String>()
+        var seenInodes = Set<FileInodeKey>()
+        let stateLock = NSLock()
         var categoryTotals: [String: Int64] = [:]
         var dirSizes: [String: Int64] = [:]
         var totalLogical: Int64 = 0
@@ -326,17 +573,22 @@ enum NativeScannerEngine {
         var activeFolder: String = ""
 
         func emitProgress(folder: String? = nil, force: Bool = false) {
+            stateLock.lock()
             if let f = folder { activeFolder = f }
-            guard let cb = onProgress else { return }
             let now = CFAbsoluteTimeGetCurrent()
-            if !force && (now - lastEmitTime) < 0.065 { return }
+            if !force && (now - lastEmitTime) < 0.065 {
+                stateLock.unlock()
+                return
+            }
             lastEmitTime = now
-            cb(ScanProgressUpdate(
+            let snap = ScanProgressUpdate(
                 filesScanned: totalFiles,
                 bytesScanned: totalAllocated,
                 currentFolder: activeFolder,
                 stage: "scanning"
-            ))
+            )
+            stateLock.unlock()
+            onProgress?(snap)
         }
 
         // Sort roots shallowest-first so canonical parent trees claim overlapping child files cleanly
@@ -353,182 +605,138 @@ enum NativeScannerEngine {
             .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
         ]
 
-        func recordUniqueFile(_ url: URL, vals: URLResourceValues) -> (logical: Int64, alloc: Int64, counted: Bool) {
-            if policy.isExcluded(url.path) || policy.isInsideGitInternals(url.path) || policy.isSensitive(url) {
+        func recordUniqueFileDirect(path: String, st: inout stat) -> (logical: Int64, alloc: Int64, counted: Bool) {
+            if policy.isExcludedPreNormalized(path) || policy.isInsideGitInternals(path) || policy.isSensitivePreNormalized(path) {
                 return (0, 0, false)
             }
-            if let fid = FileIdentityHelper.canonicalFileID(for: url) {
-                if seenFileIDs.contains(fid) {
-                    return (0, 0, false)
-                }
-                seenFileIDs.insert(fid)
+            let key = FileInodeKey(dev: st.st_dev, ino: st.st_ino)
+            let l = max(0, Int64(st.st_size))
+            let blocks = max(0, Int64(st.st_blocks) &* 512)
+            let a = (blocks > 0 || l == 0) ? blocks : l
+            let cat = classifyCategory(forPath: path)
+            stateLock.lock()
+            let inserted = seenInodes.insert(key).inserted
+            if inserted {
+                categoryTotals[cat.rawValue, default: 0] += a
+                totalLogical += l
+                totalAllocated += a
+                totalFiles += 1
             }
-            let l = Int64(vals.fileSize ?? 0)
-            let a = Int64(vals.totalFileAllocatedSize ?? Int(l))
-            let cat = classifyCategory(for: url)
-            categoryTotals[cat.rawValue, default: 0] += a
-            totalLogical += l
-            totalAllocated += a
-            totalFiles += 1
-            if totalFiles % 25 == 0 {
-                emitProgress()
+            let count = totalFiles
+            stateLock.unlock()
+            if inserted && count % 100 == 0 { emitProgress() }
+            return (l, a, inserted)
+        }
+
+        func recordUniqueFile(_ url: URL, vals: URLResourceValues) -> (logical: Int64, alloc: Int64, counted: Bool) {
+            var st = stat()
+            if lstat(url.path, &st) == 0 {
+                return recordUniqueFileDirect(path: url.path, st: &st)
             }
-            return (l, a, true)
+            return (0, 0, false)
         }
 
         func fastSum(_ url: URL, allowedRoot: String) -> (logical: Int64, alloc: Int64, count: Int, restricted: Bool, hitLimit: Bool) {
-            if token.isCancelled || policy.isExcluded(url.path) || policy.isInsideGitInternals(url.path) {
-                return (0, 0, 0, false, false)
-            }
-            let fm = FileManager.default
-            guard let en = fm.enumerator(
-                at: url,
-                includingPropertiesForKeys: Array(keys),
-                options: [],
-                errorHandler: { _, _ in
-                    ioErrors += 1
-                    partial = true
-                    return true
+            let sub = ParallelFTSScanner.fastMeasureSubtree(
+                rootPath: url.path,
+                fileLimit: fileLimitPerDir,
+                policy: policy,
+                token: token,
+                seenLock: stateLock,
+                seenInodes: &seenInodes,
+                onProgress: { _, _, dir in
+                    emitProgress(folder: dir)
                 }
-            ) else {
-                permErrors += 1
+            )
+            if sub.ioErrors > 0 || sub.restricted || sub.hitLimit {
+                stateLock.lock()
+                ioErrors += sub.ioErrors
+                if sub.restricted { permErrors += 1 }
                 partial = true
-                return (0, 0, 0, true, false)
+                stateLock.unlock()
             }
-            var lSum: Int64 = 0, aSum: Int64 = 0, count = 0, scannedEntries = 0, hitLimit = false
-            var shouldBreak = false
-            while !shouldBreak {
-                autoreleasepool {
-                    guard let f = en.nextObject() as? URL else {
-                        shouldBreak = true
-                        return
-                    }
-                    if token.isCancelled { partial = true; shouldBreak = true; return }
-                    if policy.isExcluded(f.path) || policy.isInsideGitInternals(f.path) {
-                        en.skipDescendants()
-                        return
-                    }
-                    scannedEntries += 1
-                    if fileLimitPerDir > 0 && scannedEntries > fileLimitPerDir {
-                        hitLimit = true
-                        partial = true
-                        en.skipDescendants()
-                        shouldBreak = true
-                        return
-                    }
-                    guard let v = try? f.resourceValues(forKeys: keys) else {
-                        ioErrors += 1
-                        partial = true
-                        return
-                    }
-                    if v.isSymbolicLink == true {
-                        if policy.skipSymlinks || ScanPolicy.symlinkEscapesRoot(linkURL: f, allowedRoot: allowedRoot) {
-                            en.skipDescendants()
-                            return
-                        }
-                        return
-                    }
-                    if policy.skipCloudPlaceholders && v.isUbiquitousItem == true && v.ubiquitousItemDownloadingStatus == .notDownloaded {
-                        skippedCloud += 1
-                        return
-                    }
-                    if v.isRegularFile == true {
-                        let rec = recordUniqueFile(f, vals: v)
-                        if rec.counted {
-                            lSum += rec.logical
-                            aSum += rec.alloc
-                            count += 1
-                            if count % 40 == 0 {
-                                emitProgress(folder: f.deletingLastPathComponent().path)
-                            }
-                        }
-                    }
+            if sub.fileCount > 0 {
+                stateLock.lock()
+                totalLogical += sub.logicalBytes
+                totalAllocated += sub.allocatedBytes
+                totalFiles += sub.fileCount
+                for (k, v) in sub.categoryTotals {
+                    categoryTotals[k, default: 0] += v
                 }
+                stateLock.unlock()
+                emitProgress(folder: url.path)
             }
-            return (lSum, aSum, count, false, hitLimit)
+            return (sub.logicalBytes, sub.allocatedBytes, sub.fileCount, sub.restricted, sub.hitLimit)
         }
 
         func walk(_ url: URL, depth: Int, allowedRoot: String) -> ExplorerNode {
             let normPath = ScanPolicy.normalizePath(url.path)
+            let dirName = (normPath as NSString).lastPathComponent
             emitProgress(folder: normPath)
             if token.isCancelled {
-                partial = true
-                return ExplorerNode(name: url.lastPathComponent, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(for: url), isDirectory: true, permissionRestricted: false, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: true)
+                stateLock.lock(); partial = true; stateLock.unlock()
+                return ExplorerNode(name: dirName, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(forPath: normPath), isDirectory: true, permissionRestricted: false, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: true)
             }
-            if policy.isExcluded(normPath) || policy.isInsideGitInternals(normPath) {
-                return ExplorerNode(name: url.lastPathComponent, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(for: url), isDirectory: true, permissionRestricted: false, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: false)
+            if policy.isExcludedPreNormalized(normPath) || policy.isInsideGitInternals(normPath) {
+                return ExplorerNode(name: dirName, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(forPath: normPath), isDirectory: true, permissionRestricted: false, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: false)
             }
 
-            let fm = FileManager.default
-            guard let items = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys), options: []) else {
-                permErrors += 1
-                partial = true
-                return ExplorerNode(name: url.lastPathComponent.isEmpty ? normPath : url.lastPathComponent, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(for: url), isDirectory: true, permissionRestricted: true, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: true)
+            // Ultra-fast POSIX opendir/readdir + lstat (eliminates URL/ObjC resourceValues allocation!)
+            guard let dirPtr = opendir(normPath) else {
+                stateLock.lock(); permErrors += 1; partial = true; stateLock.unlock()
+                return ExplorerNode(name: dirName.isEmpty ? normPath : dirName, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(forPath: normPath), isDirectory: true, permissionRestricted: true, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: true)
             }
+            defer { closedir(dirPtr) }
 
             var logicalSum: Int64 = 0
             var allocSum: Int64 = 0
             var fileCount = 0
             var nodePartial = false
             var childNodes: [ExplorerNode] = []
+            var subDirsToWalk: [(name: String, path: String)] = []
+            var pendingFastDirs: [(name: String, path: String)] = []
+            let basePrefix = (normPath == "/") ? "/" : (normPath + "/")
             let preCloud = skippedCloud
 
-            for item in items {
-                if token.isCancelled { nodePartial = true; partial = true; break }
-                if policy.isExcluded(item.path) || policy.isInsideGitInternals(item.path) { continue }
-                guard let vals = try? item.resourceValues(forKeys: keys) else {
-                    permErrors += 1
+            while let entryPtr = readdir(dirPtr) {
+                if token.isCancelled {
                     nodePartial = true
-                    partial = true
+                    stateLock.lock(); partial = true; stateLock.unlock()
+                    break
+                }
+                let entryName = withUnsafePointer(to: entryPtr.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+                }
+                if entryName == "." || entryName == ".." { continue }
+                let fullPath = basePrefix + entryName
+                if policy.isExcludedPreNormalized(fullPath) || policy.isInsideGitInternals(fullPath) { continue }
+
+                var st = stat()
+                guard lstat(fullPath, &st) == 0 else {
+                    stateLock.lock(); permErrors += 1; partial = true; stateLock.unlock()
+                    nodePartial = true
                     continue
                 }
-                if vals.isSymbolicLink == true { continue }
-                if policy.skipCloudPlaceholders && vals.isUbiquitousItem == true && vals.ubiquitousItemDownloadingStatus == .notDownloaded {
-                    skippedCloud += 1
-                    continue
-                }
-                if vals.isDirectory == true {
+                let mode = st.st_mode & S_IFMT
+                if mode == S_IFLNK { continue }
+                if mode == S_IFDIR {
                     if depth < maxDepth {
-                        let sub = walk(item, depth: depth + 1, allowedRoot: allowedRoot)
-                        logicalSum += sub.logicalBytes
-                        allocSum += sub.allocatedBytes
-                        fileCount += sub.fileCount
-                        if sub.coveragePartial { nodePartial = true }
-                        childNodes.append(sub)
+                        subDirsToWalk.append((entryName, fullPath))
                     } else {
-                        let sub = fastSum(item, allowedRoot: allowedRoot)
-                        logicalSum += sub.logical
-                        allocSum += sub.alloc
-                        fileCount += sub.count
-                        if sub.hitLimit || sub.restricted { nodePartial = true }
-                        childNodes.append(ExplorerNode(
-                            name: item.lastPathComponent,
-                            path: ScanPolicy.normalizePath(item.path),
-                            logicalBytes: sub.logical,
-                            allocatedBytes: sub.alloc,
-                            category: classifyCategory(for: item),
-                            isDirectory: true,
-                            permissionRestricted: sub.restricted,
-                            skippedCloudPlaceholders: 0,
-                            children: [],
-                            fileCount: sub.count,
-                            growthBytes: nil,
-                            coveragePartial: sub.hitLimit || sub.restricted
-                        ))
+                        pendingFastDirs.append((entryName, fullPath))
                     }
-                } else if vals.isRegularFile == true {
-                    let rec = recordUniqueFile(item, vals: vals)
+                } else if mode == S_IFREG {
+                    let rec = recordUniqueFileDirect(path: fullPath, st: &st)
                     if rec.counted {
                         logicalSum += rec.logical
                         allocSum += rec.alloc
                         fileCount += 1
-                        // Include direct files inside the explorer root so detail view & treemap show them too
                         childNodes.append(ExplorerNode(
-                            name: item.lastPathComponent,
-                            path: ScanPolicy.normalizePath(item.path),
+                            name: entryName,
+                            path: fullPath,
                             logicalBytes: rec.logical,
                             allocatedBytes: rec.alloc,
-                            category: classifyCategory(for: item),
+                            category: classifyCategory(forPath: fullPath),
                             isDirectory: false,
                             permissionRestricted: false,
                             skippedCloudPlaceholders: 0,
@@ -541,13 +749,88 @@ enum NativeScannerEngine {
                 }
             }
 
+            // Walk child directories IN PARALLEL at depth 0/1!
+            if !subDirsToWalk.isEmpty {
+                if depth <= 1 && subDirsToWalk.count > 1 {
+                    let sc = subDirsToWalk.count
+                    var walked = Array<ExplorerNode?>(repeating: nil, count: sc)
+                    walked.withUnsafeMutableBufferPointer { buf in
+                        DispatchQueue.concurrentPerform(iterations: sc) { idx in
+                            autoreleasepool {
+                                let d = subDirsToWalk[idx]
+                                buf[idx] = walk(URL(fileURLWithPath: d.path), depth: depth + 1, allowedRoot: allowedRoot)
+                            }
+                        }
+                    }
+                    for idx in 0..<sc {
+                        if let sub = walked[idx] {
+                            logicalSum += sub.logicalBytes
+                            allocSum += sub.allocatedBytes
+                            fileCount += sub.fileCount
+                            if sub.coveragePartial { nodePartial = true }
+                            childNodes.append(sub)
+                        }
+                    }
+                } else {
+                    for d in subDirsToWalk {
+                        let sub = walk(URL(fileURLWithPath: d.path), depth: depth + 1, allowedRoot: allowedRoot)
+                        logicalSum += sub.logicalBytes
+                        allocSum += sub.allocatedBytes
+                        fileCount += sub.fileCount
+                        if sub.coveragePartial { nodePartial = true }
+                        childNodes.append(sub)
+                    }
+                }
+            }
+
+            // Measure leaf directories in parallel using Darwin POSIX fts!
+            if !pendingFastDirs.isEmpty {
+                let count = pendingFastDirs.count
+                var fastNodes = Array<ExplorerNode?>(repeating: nil, count: count)
+                var partialFlags = Array<Bool>(repeating: false, count: count)
+                fastNodes.withUnsafeMutableBufferPointer { nodeBuf in
+                    partialFlags.withUnsafeMutableBufferPointer { partBuf in
+                        DispatchQueue.concurrentPerform(iterations: count) { idx in
+                            autoreleasepool {
+                                let d = pendingFastDirs[idx]
+                                let sub = fastSum(URL(fileURLWithPath: d.path), allowedRoot: allowedRoot)
+                                partBuf[idx] = sub.hitLimit || sub.restricted
+                                nodeBuf[idx] = ExplorerNode(
+                                    name: d.name,
+                                    path: d.path,
+                                    logicalBytes: sub.logical,
+                                    allocatedBytes: sub.alloc,
+                                    category: classifyCategory(forPath: d.path),
+                                    isDirectory: true,
+                                    permissionRestricted: sub.restricted,
+                                    skippedCloudPlaceholders: 0,
+                                    children: [],
+                                    fileCount: sub.count,
+                                    growthBytes: nil,
+                                    coveragePartial: sub.hitLimit || sub.restricted
+                                )
+                            }
+                        }
+                    }
+                }
+                for idx in 0..<count {
+                    if let fn = fastNodes[idx] {
+                        logicalSum += fn.logicalBytes
+                        allocSum += fn.allocatedBytes
+                        fileCount += fn.fileCount
+                        if partialFlags[idx] { nodePartial = true }
+                        childNodes.append(fn)
+                    }
+                }
+            }
+
             childNodes.sort { $0.allocatedBytes > $1.allocatedBytes }
             let resultNode = ExplorerNode(
-                name: url.lastPathComponent.isEmpty ? normPath : url.lastPathComponent,
+                name: dirName.isEmpty ? normPath : dirName,
                 path: normPath,
                 logicalBytes: logicalSum,
                 allocatedBytes: allocSum,
-                category: classifyCategory(for: url),
+                category: classifyCategory(forPath: normPath),
                 isDirectory: true,
                 permissionRestricted: false,
                 skippedCloudPlaceholders: skippedCloud - preCloud,
@@ -556,10 +839,12 @@ enum NativeScannerEngine {
                 growthBytes: nil,
                 coveragePartial: nodePartial
             )
+            stateLock.lock()
             dirSizes[normPath] = max(dirSizes[normPath] ?? 0, allocSum)
             for ch in resultNode.children where ch.isDirectory {
                 dirSizes[ch.path] = max(dirSizes[ch.path] ?? 0, ch.allocatedBytes)
             }
+            stateLock.unlock()
             return resultNode
         }
 

@@ -185,4 +185,56 @@ enum DemoData {
             CleanupPlanItem(id: "c5", title: "Active Project Documents", path: "/Demo/Documents", estimatedBytes: 42_000_000_000, category: "Documents", risk: .protected, reason: "User documents are always protected.", reproducibility: "Unique user data", dependencies: "Protected", officialMethod: "Protected — never suggested for deletion.", recoveryNote: "Do not delete.", lastMeasured: now),
         ]
     }
+
+    static func demoInstalledApps() -> [InstalledAppReport] {
+        [
+            InstalledAppReport(
+                name: "Figma Studio",
+                bundleID: "com.example.figma",
+                version: "124.2.0",
+                bundlePath: "/Demo/Applications/Figma Studio.app",
+                appSizeBytes: 620_000_000,
+                leftovers: [
+                    AppLeftoverItem(path: "/Demo/Library/Application Support/Figma", kind: "Application Support", sizeBytes: 1_240_000_000),
+                    AppLeftoverItem(path: "/Demo/Library/Caches/com.example.figma", kind: "Cache", sizeBytes: 480_000_000),
+                    AppLeftoverItem(path: "/Demo/Library/Preferences/com.example.figma.plist", kind: "Preferences", sizeBytes: 24_000),
+                ],
+                isRunning: false,
+                isUserApp: true
+            ),
+            InstalledAppReport(
+                name: "Video Cutter Pro",
+                bundleID: "com.example.videocutter",
+                version: "3.8.1",
+                bundlePath: "/Demo/Applications/Video Cutter Pro.app",
+                appSizeBytes: 1_180_000_000,
+                leftovers: [
+                    AppLeftoverItem(path: "/Demo/Library/Caches/com.example.videocutter", kind: "Cache", sizeBytes: 860_000_000),
+                    AppLeftoverItem(path: "/Demo/Library/Containers/com.example.videocutter", kind: "Container", sizeBytes: 340_000_000),
+                ],
+                isRunning: false,
+                isUserApp: true
+            ),
+            InstalledAppReport(
+                name: "Chat Hub",
+                bundleID: "com.example.chathub",
+                version: "5.2.0",
+                bundlePath: "/Demo/Applications/Chat Hub.app",
+                appSizeBytes: 410_000_000,
+                leftovers: [
+                    AppLeftoverItem(path: "/Demo/Library/Application Support/ChatHub", kind: "Application Support", sizeBytes: 290_000_000),
+                ],
+                isRunning: true,
+                isUserApp: true
+            ),
+        ]
+    }
+
+    static func demoStartupItems() -> [StartupItemReport] {
+        [
+            StartupItemReport(label: "com.example.updater", plistPath: "/Demo/Library/LaunchAgents/com.example.updater.plist", executable: "/Demo/bin/updater --check", scope: "user", isEnabled: true, isLoaded: true, runAtLoad: true, keepAlive: false),
+            StartupItemReport(label: "com.example.cloudsync", plistPath: "/Demo/Library/LaunchAgents/com.example.cloudsync.plist", executable: "/Demo/Applications/CloudSync.app/Contents/MacOS/CloudSync", scope: "user", isEnabled: true, isLoaded: true, runAtLoad: true, keepAlive: true),
+            StartupItemReport(label: "com.example.telemetry.disabled", plistPath: "/Demo/Library/LaunchAgents/com.example.telemetry.plist.disabled", executable: "/Demo/bin/telemetry", scope: "user", isEnabled: false, isLoaded: false, runAtLoad: false, keepAlive: false),
+        ]
+    }
 }

@@ -384,9 +384,23 @@ struct CleanupPlannerView: View {
                     }.buttonStyle(.bordered)
                 }
 
+                if store.isCleaning {
+                    LiveCleaningHUD()
+                }
+                if let summary = store.lastCleanSummary, !store.isCleaning {
+                    SpaceCard(padding: 11) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(SpaceTheme.success)
+                            Text(summary).font(.callout.weight(.semibold))
+                            Spacer()
+                            Button { store.lastCleanSummary = nil } label: { Image(systemName: "xmark").font(.caption) }.buttonStyle(.plain)
+                        }
+                    }
+                }
+
                 // Summary & Trash execution bar
                 SpaceCard(padding: 14) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 8) {
                                 Text(lang == .ar ? "مساحة مضمونة للتنظيف الآن:" : "Guaranteed safe to clean:").font(.callout.weight(.semibold))
@@ -404,18 +418,26 @@ struct CleanupPlannerView: View {
                         Button {
                             store.syncDefaultCleanupSelection()
                         } label: {
-                            Label(lang == .ar ? "تحديد الآمن فقط" : "Select Safe Only", systemImage: "checkmark.shield")
+                            Label(lang == .ar ? "الآمن فقط" : "Safe Only", systemImage: "checkmark.shield")
                         }
                         .buttonStyle(.bordered)
 
                         Button {
+                            store.emptyTrashWithConfirmation()
+                        } label: {
+                            Label(lang == .ar ? "إفراغ السلة" : "Empty Trash", systemImage: "trash.slash")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(store.settings.demoMode || store.isCleaning)
+
+                        Button {
                             store.moveSelectedCleanupItemsToTrash()
                         } label: {
-                            Label(lang == .ar ? "نقل المحدد لسلة المهملات" : "Move Selected to Trash", systemImage: "trash")
+                            Label(lang == .ar ? "Clean Selected" : "Clean Selected", systemImage: "trash")
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(SpaceTheme.success)
-                        .disabled(store.settings.demoMode || selectedItems.isEmpty)
+                        .disabled(store.settings.demoMode || selectedItems.isEmpty || store.isCleaning)
                     }
                 }
 

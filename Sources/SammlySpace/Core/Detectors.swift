@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 // MARK: - Modular Read-Only Detectors (Machine-Independent, Home-Relative, Honest Estimates)
@@ -529,27 +530,219 @@ enum SafeCacheDetector {
     }
 
     private static func measureAllocatedBytes(at url: URL, policy: ScanPolicy, token: ScanToken, fileLimit: Int) -> Int64 {
+        ParallelFTSScanner.measureDirectoryBytes(at: url, policy: policy, fileLimit: fileLimit, token: token)
+    }
+}
+
+// MARK: - App Uninstaller & Leftover Detector (v5.0.0)
+
+enum AppUninstallerDetector {
+    static func scanInstalledApps(
+        appDirs: [URL]? = nil,
+        libraryDir: URL? = nil,
+        token: ScanToken = ScanToken()
+    ) -> [InstalledAppReport] {
         let fm = FileManager.default
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .totalFileAllocatedSizeKey]
-        guard let en = fm.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [], errorHandler: { _, _ in true }) else {
-            return 0
-        }
-        var total: Int64 = 0
-        var count = 0
-        var done = false
-        while !done {
-            autoreleasepool {
-                guard let f = en.nextObject() as? URL else { done = true; return }
-                if token.isCancelled { done = true; return }
-                if policy.isExcluded(f.path) { en.skipDescendants(); return }
-                count += 1
-                if count > fileLimit { done = true; return }
-                guard let v = try? f.resourceValues(forKeys: keys),
-                      v.isSymbolicLink != true,
-                      v.isRegularFile == true else { return }
-                total += Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0)
+        let home = fm.homeDirectoryForCurrentUser
+        let lib = libraryDir ?? home.appendingPathComponent("Library")
+        let dirs = appDirs ?? [
+            URL(fileURLWithPath: "/Applications"),
+            home.appendingPathComponent("Applications"),
+        ]
+
+        let runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
+        var apps: [InstalledAppReport] = []
+        var seenPaths = Set<String>()
+
+        for dir in dirs {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                continue
+            }
+            let isUserDir = ScanPolicy.isPath(dir.path, insideOrEqual: home.path)
+            for item in items {
+                if token.isCancelled { break }
+                guard item.pathExtension.lowercased() == "app" else { continue }
+                let normPath = ScanPolicy.normalizePath(item.path)
+                guard seenPaths.insert(normPath).inserted else { continue }
+                // Never offer to uninstall Sammly Space or Apple core apps
+                let plistURL = item.appendingPathComponent("Contents/Info.plist")
+                guard let plistData = try? Data(contentsOf: plistURL),
+                      let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] else {
+                    continue
+                }
+                let bid = (plist["CFBundleIdentifier"] as? String) ?? ""
+                if bid == ProductInfo.bundleIdentifier || bid.hasPrefix("com.apple.") {
+                    continue
+                }
+                let displayName = (plist["CFBundleDisplayName"] as? String)
+                    ?? (plist["CFBundleName"] as? String)
+                    ?? item.deletingPathExtension().lastPathComponent
+                let version = (plist["CFBundleShortVersionString"] as? String) ?? "—"
+                let appSize = ParallelFTSScanner.measureDirectoryBytes(at: item, fileLimit: 40_000, token: token)
+                let leftovers = findLeftovers(appName: displayName, bundleID: bid, libraryDir: lib, token: token)
+                let isRunning = !bid.isEmpty && runningBundleIDs.contains(bid.lowercased())
+
+                apps.append(InstalledAppReport(
+                    name: displayName,
+                    bundleID: bid.isEmpty ? "unknown" : bid,
+                    version: version,
+                    bundlePath: normPath,
+                    appSizeBytes: appSize,
+                    leftovers: leftovers,
+                    isRunning: isRunning,
+                    isUserApp: isUserDir
+                ))
             }
         }
-        return total
+        return apps.sorted { $0.totalSizeBytes > $1.totalSizeBytes }
+    }
+
+    static func findLeftovers(
+        appName: String,
+        bundleID: String,
+        libraryDir: URL,
+        token: ScanToken = ScanToken()
+    ) -> [AppLeftoverItem] {
+        let fm = FileManager.default
+        let searchBuckets: [(subdir: String, kind: String)] = [
+            ("Application Support", "Application Support"),
+            ("Caches", "Cache"),
+            ("Preferences", "Preferences"),
+            ("Containers", "Container"),
+            ("Group Containers", "Group Container"),
+            ("Saved Application State", "Saved State"),
+            ("Logs", "Logs"),
+        ]
+        let lowerID = bundleID.lowercased()
+        let lowerName = appName.lowercased()
+        let compactName = lowerName.replacingOccurrences(of: " ", with: "")
+        guard !lowerName.isEmpty else { return [] }
+
+        var found: [AppLeftoverItem] = []
+        var seen = Set<String>()
+
+        for bucket in searchBuckets {
+            let bucketURL = libraryDir.appendingPathComponent(bucket.subdir)
+            guard let entries = try? fm.contentsOfDirectory(at: bucketURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                continue
+            }
+            for entry in entries {
+                if token.isCancelled { break }
+                let eName = entry.lastPathComponent.lowercased()
+                let matchesID = lowerID.count > 4 && (eName == lowerID || eName.hasPrefix(lowerID + ".") || eName == "\(lowerID).plist" || eName == "\(lowerID).savedstate")
+                let matchesName = lowerName.count >= 4 && (eName == lowerName || eName == compactName)
+                if matchesID || matchesName {
+                    let norm = ScanPolicy.normalizePath(entry.path)
+                    guard seen.insert(norm).inserted else { continue }
+                    let bytes = ParallelFTSScanner.measureDirectoryBytes(at: entry, fileLimit: 20_000, token: token)
+                    found.append(AppLeftoverItem(path: norm, kind: bucket.kind, sizeBytes: bytes))
+                }
+            }
+        }
+        return found.sorted { $0.sizeBytes > $1.sizeBytes }
+    }
+}
+
+// MARK: - Startup & Background Items Detector (LaunchAgents, v5.0.0)
+
+enum StartupItemsDetector {
+    static func scan(
+        userAgentsDir: URL? = nil,
+        systemAgentsDir: URL? = URL(fileURLWithPath: "/Library/LaunchAgents")
+    ) -> [StartupItemReport] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let userDir = userAgentsDir ?? home.appendingPathComponent("Library/LaunchAgents")
+
+        let loadedRaw = VolumeAccountingEngine.runCommandData("/bin/launchctl", ["list"], timeout: 4.0)
+            .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        var loadedLabels = Set<String>()
+        for line in loadedRaw.split(separator: "\n") {
+            let cols = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
+            if cols.count >= 3 {
+                loadedLabels.insert(String(cols.last!))
+            }
+        }
+
+        var items: [StartupItemReport] = []
+        items.append(contentsOf: readDirectory(userDir, scope: "user", loadedLabels: loadedLabels))
+        if let sysDir = systemAgentsDir {
+            items.append(contentsOf: readDirectory(sysDir, scope: "system", loadedLabels: loadedLabels))
+        }
+        return items.sorted { lhs, rhs in
+            if lhs.scope != rhs.scope { return lhs.scope == "user" }
+            if lhs.isEnabled != rhs.isEnabled { return lhs.isEnabled }
+            return lhs.label.localizedStandardCompare(rhs.label) == .orderedAscending
+        }
+    }
+
+    static func readDirectory(_ dir: URL, scope: String, loadedLabels: Set<String>) -> [StartupItemReport] {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        var results: [StartupItemReport] = []
+        for u in urls {
+            let name = u.lastPathComponent
+            let isPlist = name.hasSuffix(".plist")
+            let isDisabledPlist = name.hasSuffix(".plist.disabled")
+            guard isPlist || isDisabledPlist else { continue }
+            guard let data = try? Data(contentsOf: u),
+                  let dict = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+                continue
+            }
+            let label = (dict["Label"] as? String) ?? name.replacingOccurrences(of: ".plist.disabled", with: "").replacingOccurrences(of: ".plist", with: "")
+            let exec: String = {
+                if let prog = dict["Program"] as? String { return prog }
+                if let args = dict["ProgramArguments"] as? [String], !args.isEmpty {
+                    return args.prefix(2).joined(separator: " ")
+                }
+                return "—"
+            }()
+            let runAtLoad = (dict["RunAtLoad"] as? Bool) ?? false
+            let keepAlive = (dict["KeepAlive"] as? Bool) ?? false
+            results.append(StartupItemReport(
+                label: label,
+                plistPath: ScanPolicy.normalizePath(u.path),
+                executable: exec,
+                scope: scope,
+                isEnabled: isPlist,
+                isLoaded: isPlist && loadedLabels.contains(label),
+                runAtLoad: runAtLoad,
+                keepAlive: keepAlive
+            ))
+        }
+        return results
+    }
+
+    /// Reversibly enables/disables a user-owned LaunchAgent by renaming `.plist` <-> `.plist.disabled` and calling `launchctl`.
+    static func toggleUserAgent(_ item: StartupItemReport) -> Result<String, Error> {
+        guard item.scope == "user" else {
+            return .failure(NSError(domain: "StartupItems", code: 1, userInfo: [NSLocalizedDescriptionKey: "System LaunchAgents are read-only."]))
+        }
+        let fm = FileManager.default
+        let currentURL = URL(fileURLWithPath: item.plistPath)
+        if item.isEnabled {
+            let targetURL = URL(fileURLWithPath: item.plistPath + ".disabled")
+            _ = VolumeAccountingEngine.runCommandData("/bin/launchctl", ["unload", item.plistPath], timeout: 4.0)
+            do {
+                try fm.moveItem(at: currentURL, to: targetURL)
+                return .success(targetURL.path)
+            } catch {
+                return .failure(error)
+            }
+        } else {
+            let targetPath = item.plistPath.hasSuffix(".disabled")
+                ? String(item.plistPath.dropLast(".disabled".count))
+                : item.plistPath
+            let targetURL = URL(fileURLWithPath: targetPath)
+            do {
+                try fm.moveItem(at: currentURL, to: targetURL)
+                _ = VolumeAccountingEngine.runCommandData("/bin/launchctl", ["load", targetPath], timeout: 4.0)
+                return .success(targetURL.path)
+            } catch {
+                return .failure(error)
+            }
+        }
     }
 }

@@ -1,5 +1,31 @@
 # Changelog
 
+## 5.0.0 (Build 500) — CleanMyMac-Class Power, Direct Safe Cleaning & 13.5× Faster Parallel POSIX Engine
+
+### Major New Capabilities
+- **Direct Safe Cleaning & Trash Execution (`SafeDeletionEngine`):**
+  - Added direct safe cleaning/deletion inside **Cleanup Planner** (`Clean Selected` + separate `Empty Trash`), **Large & Duplicates** (per-file Move to Trash + `Trash Extras` per SHA-256 group keeping 1 copy), **Storage Explorer** (Move to Trash in Detail Panel), and **Overview** (**Smart Clean** button + **Clean Now** inside the Guaranteed Safe to Clean card).
+  - Strict safety rails block `/`, `/System`, `/usr`, `/bin`, `/sbin`, `/dev`, `/cores`, `/private/var/db`, user home directory, top-level personal folders (`Desktop`, `Documents`, `Downloads`, `Library`, `Applications`, etc.), Sammly Space itself, and all user-configured `protectedPaths` in both directions.
+  - All deletions default to recoverable macOS Trash (`FileManager.trashItem`) with explicit `NSAlert` confirmation, live progress HUD (`LiveCleaningHUD`), and real post-clean free-space delta measurement.
+- **App Uninstaller & Leftover Cleaner:**
+  - New **App Uninstaller** tab scans `/Applications` and `~/Applications` (skipping Apple system apps & Sammly Space), automatically finds leftovers across `Application Support`, `Caches`, `Preferences`, `Containers`, `Group Containers`, `Saved Application State`, and `Logs`, displays total size, checks running status, and uninstalls app + leftovers to Trash in one click.
+- **Startup & Background Items (`LaunchAgents`):**
+  - New **Startup Items** tab inspects `~/Library/LaunchAgents` (reversible Disable/Enable via `launchctl` + `.disabled` suffix, Reveal in Finder, Move to Trash) and `/Library/LaunchAgents` (read-only).
+- **Smart One-Click Clean:** Prominent **Smart Clean** button next to `Quick Scan` on Overview that aggregates guaranteed-safe idle caches and launches pre-checked safe cleanup after confirmation.
+
+### Performance — 13.5× Faster Scanner Engine
+- Rust (`cargo`/`rustc`) was not installed in the build environment, so to maintain a zero-dependency Universal (`arm64` + `x86_64`) build, replaced the `FileManager.enumerator` / `URL.resourceValues` hot path with a **Darwin Parallel POSIX Engine** (`opendir`/`readdir` + `fts_open` + kernel `lstat` + `DispatchQueue.concurrentPerform` + `autoreleasepool` + lock-guarded `(st_dev, st_ino)` deduplication + pre-normalized `ScanPolicy` checks).
+- **Measured Benchmark (4,000 files / 80 subdirectories, 16,384,000 allocated bytes):**
+  - **v4.0.3 Baseline:** `1005.4 ms` avg (`991.6 / 1014.0 / 1010.5 ms`)
+  - **v5.0.0 Parallel POSIX:** **`74.6 ms` avg** (`77.2 / 81.8 / 76.7 / 67.5 / 69.8 ms`) — **13.5× speedup**
+
+### Visual Polish
+- Enlarged the circular Sammly Space logo in the Sidebar header to **`42×42 pt`** with soft cyan glow next to `Sammly Space` `v5.0.0`.
+- Upgraded Sidebar to true native **`NSVisualEffectView` (`.sidebar`, `.behindWindow`, `.active`)** with zero opaque color wash, placed safely outside `.id(store.effectiveLanguage)` so RTL ↔ LTR switching stays crash-free.
+
+### Verification
+- Expanded regression suite to **81** passing tests including `SafeDeletionEngine` protection & Trash checks, `AppUninstallerDetector` leftover discovery, and `StartupItemsDetector` plist parsing.
+
 ## 4.0.3 (Build 403) — Safe Cleanup Pre-Selection, Interactive Overview, Richer Glass & Clean Titlebar
 
 ### Enhancements & Fixes

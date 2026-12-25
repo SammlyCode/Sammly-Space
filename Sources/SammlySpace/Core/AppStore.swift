@@ -119,6 +119,15 @@ final class AppStore: ObservableObject {
     @Published var siblingAlertNames: [String] = []
     @Published var dismissedFDABanner: Bool = false
     @Published var selectedCleanupIDs: Set<String> = []
+    // v5.0.0 CleanMyMac-class execution & management state
+    @Published var isCleaning: Bool = false
+    @Published var cleanProgress: Double = 0
+    @Published var cleanStage: String = ""
+    @Published var lastCleanSummary: String? = nil
+    @Published var installedApps: [InstalledAppReport] = []
+    @Published var isScanningApps: Bool = false
+    @Published var startupItems: [StartupItemReport] = []
+    @Published var isScanningStartup: Bool = false
 
     let privacy = PrivacyRedactor()
     private let fm = FileManager.default
@@ -190,18 +199,20 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// Moves ONLY explicitly checked, non-protected items to macOS Trash after explicit NSAlert confirmation.
+    /// Moves ONLY explicitly checked, non-protected items to macOS Trash after explicit NSAlert confirmation,
+    /// with live progress bar and real before/after free-space measurement.
     func moveSelectedCleanupItemsToTrash() {
         guard !settings.demoMode else {
             statusToast = lang == .ar ? "التنفيذ معطّل في الوضع التجريبي." : "Cleanup execution is disabled in Demo Mode."
             return
         }
+        guard !isCleaning else { return }
         let prot = Set(settings.protectedPaths.map(ScanPolicy.normalizePath).filter { !$0.isEmpty })
         let targets = activeCleanupCandidates.filter { item in
             guard selectedCleanupIDs.contains(item.id), !item.isHistorical else { return false }
             let p = ScanPolicy.normalizePath(item.path)
             guard !p.isEmpty, fm.fileExists(atPath: p) else { return false }
-            return !prot.contains { pr in ScanPolicy.isPath(p, insideOrEqual: pr) || ScanPolicy.isPath(pr, strictlyInside: p) }
+            return SafeDeletionEngine.validateDeletable(path: p, protectedPaths: prot).allowed
         }
         guard !targets.isEmpty else {
             statusToast = lang == .ar ? "لم يتم تحديد أي عناصر صالحة للنقل." : "No valid items selected."
@@ -212,47 +223,314 @@ final class AppStore: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = lang == .ar
-            ? "نقل \(targets.count) عناصر (\(formattedTotal)) إلى سلة المهملات؟"
-            : "Move \(targets.count) item(s) (\(formattedTotal)) to Trash?"
-        let names = targets.prefix(6).map { "• \($0.title)" }.joined(separator: "\n")
+            ? "تنظيف \(targets.count) عناصر (\(formattedTotal)) ونقلها لسلة المهملات؟"
+            : "Clean \(targets.count) item(s) (\(formattedTotal)) to Trash?"
+        let names = targets.prefix(8).map { "• \($0.title)\n  \($0.path)" }.joined(separator: "\n")
         alert.informativeText = lang == .ar
-            ? "\(names)\n\nسيتم نقل العناصر المحددة فقط إلى سلة المهملات (يمكنك استرجاعها لاحقًا)."
-            : "\(names)\n\nOnly the checked items will be moved to macOS Trash (recoverable)."
+            ? "\(names)\n\nسيتم نقل العناصر المحددة فقط إلى سلة المهملات (قابلة للاسترجاع) وقياس المساحة المحرّرة فورًا."
+            : "\(names)\n\nOnly the checked items will be moved to macOS Trash (recoverable), followed by live free-space verification."
+        alert.addButton(withTitle: lang == .ar ? "إلغاء" : "Cancel")
+        alert.addButton(withTitle: lang == .ar ? "Clean Selected (Trash)" : "Clean Selected")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
+        executeTrashJob(
+            paths: targets.map(\.path),
+            estimatedBytes: totalBytes,
+            label: lang == .ar ? "جارٍ تنظيف الكاشات المحددة..." : "Cleaning selected items...",
+            onCompleted: { movedSet in
+                let movedIDs = Set(targets.filter { movedSet.contains(ScanPolicy.normalizePath($0.path)) }.map(\.id))
+                self.selectedCleanupIDs.subtract(movedIDs)
+                if !movedIDs.isEmpty {
+                    if let idx = self.realSnapshots.indices.last {
+                        self.realSnapshots[idx].cleanupCandidates.removeAll { movedIDs.contains($0.id) }
+                        self.persistRealSnapshots()
+                    }
+                    if var oneShot = self.realSession.oneShotSnapshot {
+                        oneShot.cleanupCandidates.removeAll { movedIDs.contains($0.id) }
+                        self.realSession.oneShotSnapshot = oneShot
+                    }
+                }
+            }
+        )
+    }
+
+    /// Moves a single user-selected file or folder (from Storage Explorer / Large Files) to macOS Trash after explicit confirmation.
+    func trashSingleItem(path rawPath: String, displayName: String, estimatedBytes: Int64 = 0, onSuccess: (() -> Void)? = nil) {
+        guard !settings.demoMode else {
+            statusToast = lang == .ar ? "الحذف معطّل في الوضع التجريبي." : "Deletion is disabled in Demo Mode."
+            return
+        }
+        let norm = ScanPolicy.normalizePath(rawPath)
+        let check = SafeDeletionEngine.validateDeletable(path: norm, protectedPaths: Set(settings.protectedPaths))
+        guard check.allowed else {
+            errorBanner = lang == .ar ? "هذا المسار محمي ولا يمكن حذفه: \(check.reason)" : "Protected path blocked: \(check.reason)"
+            return
+        }
+        let szLabel = estimatedBytes > 0 ? " (\(StorageUnits.format(estimatedBytes, system: settings.unitSystem, decimals: 1)))" : ""
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = lang == .ar
+            ? "نقل «\(displayName)»\(szLabel) إلى سلة المهملات؟"
+            : "Move \"\(displayName)\"\(szLabel) to Trash?"
+        alert.informativeText = lang == .ar
+            ? "\(norm)\n\nيمكنك استرجاع الملف أو المجلد لاحقًا من سلة المهملات."
+            : "\(norm)\n\nYou can restore this item later from macOS Trash."
         alert.addButton(withTitle: lang == .ar ? "إلغاء" : "Cancel")
         alert.addButton(withTitle: lang == .ar ? "نقل لسلة المهملات" : "Move to Trash")
         guard alert.runModal() == .alertSecondButtonReturn else { return }
 
-        var movedIDs = Set<String>()
-        var failCount = 0
-        for item in targets {
-            let url = URL(fileURLWithPath: ScanPolicy.normalizePath(item.path))
-            do {
-                try fm.trashItem(at: url, resultingItemURL: nil)
-                movedIDs.insert(item.id)
-            } catch {
-                failCount += 1
+        executeTrashJob(
+            paths: [norm],
+            estimatedBytes: estimatedBytes,
+            label: lang == .ar ? "جارٍ النقل إلى سلة المهملات..." : "Moving item to Trash...",
+            onCompleted: { movedSet in
+                if movedSet.contains(norm) {
+                    if let idx = self.realSnapshots.indices.last {
+                        self.realSnapshots[idx].largeFiles.removeAll { ScanPolicy.normalizePath($0.path) == norm }
+                        self.persistRealSnapshots()
+                    }
+                    onSuccess?()
+                }
+            }
+        )
+    }
+
+    /// Keeps the first copy of a SHA-256 duplicate group and moves all extra copies to macOS Trash after explicit confirmation.
+    func trashDuplicateExtras(in group: DuplicateGroup) {
+        guard !settings.demoMode, group.filePaths.count > 1 else { return }
+        let kept = group.filePaths[0]
+        let extras = Array(group.filePaths.dropFirst())
+        let reclaimText = StorageUnits.format(group.apparentReclaimableBytes, system: settings.unitSystem, decimals: 1)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = lang == .ar
+            ? "نقل \(extras.count) نسخة مكررة (~\(reclaimText)) إلى سلة المهملات؟"
+            : "Move \(extras.count) duplicate copy(ies) (~\(reclaimText)) to Trash?"
+        alert.informativeText = lang == .ar
+            ? "سيتم الاحتفاظ بهذه النسخة:\n• \(kept)\n\nونقل النسخ الأخرى لسلة المهملات."
+            : "Keeping:\n• \(kept)\n\nMoving the extra duplicate copies to macOS Trash."
+        alert.addButton(withTitle: lang == .ar ? "إلغاء" : "Cancel")
+        alert.addButton(withTitle: lang == .ar ? "نقل المكررات للـ Trash" : "Trash Duplicates")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
+        executeTrashJob(
+            paths: extras,
+            estimatedBytes: group.apparentReclaimableBytes,
+            label: lang == .ar ? "جارٍ نقل النسخ المكررة..." : "Moving duplicate copies to Trash...",
+            onCompleted: { movedSet in
+                if let gIdx = self.realSession.duplicateGroups.firstIndex(where: { $0.id == group.id }) {
+                    let remaining = self.realSession.duplicateGroups[gIdx].filePaths.filter { !movedSet.contains(ScanPolicy.normalizePath($0)) }
+                    if remaining.count <= 1 {
+                        self.realSession.duplicateGroups.remove(at: gIdx)
+                    } else {
+                        self.realSession.duplicateGroups[gIdx].filePaths = remaining
+                    }
+                }
+            }
+        )
+    }
+
+    /// Separate explicit Empty Trash action with permanent-deletion warning.
+    func emptyTrashWithConfirmation() {
+        guard !settings.demoMode else {
+            statusToast = lang == .ar ? "معطّل في الوضع التجريبي." : "Disabled in Demo Mode."
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = lang == .ar ? "إفراغ سلة المهملات نهائيًا؟" : "Empty macOS Trash Permanently?"
+        alert.informativeText = lang == .ar
+            ? "سيتم حذف محتويات سلة المهملات نهائيًا ولا يمكن التراجع عن هذا الإجراء."
+            : "Items currently in your Trash will be permanently removed. This cannot be undone."
+        alert.addButton(withTitle: lang == .ar ? "إلغاء" : "Cancel")
+        alert.addButton(withTitle: lang == .ar ? "إفراغ السلة نهائيًا" : "Empty Trash")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
+        let volPath = settings.selectedVolumePath
+        let beforeFree = VolumeAccountingEngine.quickCapacity(volumePath: volPath)?.freeBytes ?? 0
+        isCleaning = true
+        cleanProgress = 0.25
+        cleanStage = lang == .ar ? "جارٍ إفراغ سلة المهملات..." : "Emptying macOS Trash..."
+        Task.detached(priority: .userInitiated) {
+            let res = SafeDeletionEngine.emptyUserTrash()
+            let afterFree = VolumeAccountingEngine.quickCapacity(volumePath: volPath)?.freeBytes ?? beforeFree
+            let freed = max(0, afterFree - beforeFree)
+            await MainActor.run {
+                self.cleanProgress = 1.0
+                self.isCleaning = false
+                self.cleanStage = ""
+                let freedStr = StorageUnits.format(freed, system: self.settings.unitSystem, decimals: 1)
+                self.lastCleanSummary = self.lang == .ar
+                    ? "تم إفراغ \(res.removedCount) عنصر من السلة • تم تحرير \(freedStr) فعليًا."
+                    : "Emptied \(res.removedCount) item(s) • Freed \(freedStr)."
+                self.statusToast = self.lastCleanSummary
+                self.refreshLiveVolumeAccounting()
             }
         }
-        selectedCleanupIDs.subtract(movedIDs)
-        if !movedIDs.isEmpty {
-            if let idx = realSnapshots.indices.last {
-                realSnapshots[idx].cleanupCandidates.removeAll { movedIDs.contains($0.id) }
-                persistRealSnapshots()
+    }
+
+    private func executeTrashJob(
+        paths: [String],
+        estimatedBytes: Int64,
+        label: String,
+        onCompleted: @escaping (Set<String>) -> Void
+    ) {
+        let protected = Set(settings.protectedPaths)
+        let volPath = settings.selectedVolumePath
+        let beforeFree = VolumeAccountingEngine.quickCapacity(volumePath: volPath)?.freeBytes ?? 0
+
+        isCleaning = true
+        cleanProgress = 0.05
+        cleanStage = label
+        errorBanner = nil
+
+        Task.detached(priority: .userInitiated) {
+            let outcome = SafeDeletionEngine.trashPaths(paths, protectedPaths: protected) { idx, total, path in
+                let prog = total > 0 ? Double(idx) / Double(total) : 1.0
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                Task { @MainActor in
+                    self.cleanProgress = prog
+                    self.cleanStage = "\(label) (\(name))"
+                }
             }
-            if var oneShot = realSession.oneShotSnapshot {
-                oneShot.cleanupCandidates.removeAll { movedIDs.contains($0.id) }
-                realSession.oneShotSnapshot = oneShot
+            let afterFree = VolumeAccountingEngine.quickCapacity(volumePath: volPath)?.freeBytes ?? beforeFree
+            let actualDelta = max(0, afterFree - beforeFree)
+            let movedSet = Set(outcome.movedPaths.map(ScanPolicy.normalizePath))
+
+            await MainActor.run {
+                self.cleanProgress = 1.0
+                self.isCleaning = false
+                self.cleanStage = ""
+                onCompleted(movedSet)
+                self.refreshLiveVolumeAccounting()
+
+                let estText = StorageUnits.format(estimatedBytes, system: self.settings.unitSystem, decimals: 1)
+                let deltaText = StorageUnits.format(actualDelta, system: self.settings.unitSystem, decimals: 1)
+                if outcome.movedPaths.isEmpty && (!outcome.blockedPaths.isEmpty || !outcome.failedPaths.isEmpty) {
+                    self.errorBanner = self.lang == .ar
+                        ? "تعذّر نقل العناصر: \(outcome.blockedPaths.count) محمي، \(outcome.failedPaths.count) فشل."
+                        : "Nothing moved: \(outcome.blockedPaths.count) protected, \(outcome.failedPaths.count) failed."
+                } else {
+                    let msg = self.lang == .ar
+                        ? "تم نقل \(outcome.movedPaths.count) عنصر لسلة المهملات (\(estText) — التغير الفعلي: +\(deltaText)). أفرغ السلة لتحرير المساحة نهائيًا."
+                        : "Moved \(outcome.movedPaths.count) item(s) to Trash (\(estText) — free delta: +\(deltaText)). Empty Trash to reclaim permanently."
+                    self.lastCleanSummary = msg
+                    self.statusToast = msg
+                }
             }
-            refreshLiveVolumeAccounting()
         }
-        if failCount > 0 {
-            errorBanner = lang == .ar
-                ? "تم نقل \(movedIDs.count) عنصر لسلة المهملات، وفشل \(failCount) عنصر بسبب الصلاحيات."
-                : "Moved \(movedIDs.count) item(s) to Trash; \(failCount) failed due to permissions."
+    }
+
+    // MARK: - Smart One-Click Clean (Overview)
+
+    func triggerSmartOneClickClean() {
+        if settings.demoMode {
+            selectedSection = .cleanupPlanner
+            return
+        }
+        syncDefaultCleanupSelection()
+        if guaranteedSafeCleanupItems.isEmpty {
+            runScan(fullDepth: false)
         } else {
-            statusToast = lang == .ar
-                ? "تم نقل \(movedIDs.count) عنصر (\(formattedTotal)) إلى سلة المهملات بنجاح."
-                : "Moved \(movedIDs.count) item(s) (\(formattedTotal)) to Trash."
+            selectedSection = .cleanupPlanner
+            moveSelectedCleanupItemsToTrash()
+        }
+    }
+
+    // MARK: - App Uninstaller (v5.0.0)
+
+    func scanInstalledApps() {
+        if settings.demoMode {
+            installedApps = DemoData.demoInstalledApps()
+            return
+        }
+        guard !isScanningApps else { return }
+        isScanningApps = true
+        Task.detached(priority: .userInitiated) {
+            let found = AppUninstallerDetector.scanInstalledApps()
+            await MainActor.run {
+                self.installedApps = found
+                self.isScanningApps = false
+            }
+        }
+    }
+
+    func uninstallApp(_ app: InstalledAppReport, includeLeftovers: Bool) {
+        guard !settings.demoMode else {
+            statusToast = lang == .ar ? "الإزالة معطّلة في الوضع التجريبي." : "Uninstall is disabled in Demo Mode."
+            return
+        }
+        if app.isRunning {
+            errorBanner = lang == .ar
+                ? "أغلق «\(app.name)» أولًا قبل نقله إلى سلة المهملات."
+                : "Quit \"\(app.name)\" first before uninstalling."
+            return
+        }
+        var targets = [app.bundlePath]
+        if includeLeftovers {
+            targets.append(contentsOf: app.leftovers.map(\.path))
+        }
+        let total = includeLeftovers ? app.totalSizeBytes : app.appSizeBytes
+        let szText = StorageUnits.format(total, system: settings.unitSystem, decimals: 1)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = lang == .ar
+            ? "إزالة «\(app.name)»\(includeLeftovers ? " وبقاياه" : "") (\(szText))؟"
+            : "Uninstall \"\(app.name)\"\(includeLeftovers ? " & leftovers" : "") (\(szText))?"
+        alert.informativeText = lang == .ar
+            ? "سيتم نقل \(targets.count) عنصر إلى سلة المهملات (قابل للاسترجاع)."
+            : "Moving \(targets.count) item(s) to macOS Trash (recoverable)."
+        alert.addButton(withTitle: lang == .ar ? "إلغاء" : "Cancel")
+        alert.addButton(withTitle: lang == .ar ? "نقل لسلة المهملات" : "Move to Trash")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+
+        executeTrashJob(
+            paths: targets,
+            estimatedBytes: total,
+            label: lang == .ar ? "جارٍ إزالة \(app.name) وبقاياه..." : "Removing \(app.name) & leftovers...",
+            onCompleted: { movedSet in
+                if movedSet.contains(ScanPolicy.normalizePath(app.bundlePath)) {
+                    self.installedApps.removeAll { $0.id == app.id }
+                }
+            }
+        )
+    }
+
+    // MARK: - Startup & Background Items (v5.0.0)
+
+    func scanStartupItems() {
+        if settings.demoMode {
+            startupItems = DemoData.demoStartupItems()
+            return
+        }
+        guard !isScanningStartup else { return }
+        isScanningStartup = true
+        Task.detached(priority: .utility) {
+            let found = StartupItemsDetector.scan()
+            await MainActor.run {
+                self.startupItems = found
+                self.isScanningStartup = false
+            }
+        }
+    }
+
+    func toggleStartupItem(_ item: StartupItemReport) {
+        guard !settings.demoMode else { return }
+        switch StartupItemsDetector.toggleUserAgent(item) {
+        case .success:
+            statusToast = item.isEnabled
+                ? (lang == .ar ? "تم تعطيل \(item.label)." : "Disabled \(item.label).")
+                : (lang == .ar ? "تم تفعيل \(item.label)." : "Enabled \(item.label).")
+            scanStartupItems()
+        case .failure(let err):
+            errorBanner = err.localizedDescription
+        }
+    }
+
+    func trashStartupItem(_ item: StartupItemReport) {
+        guard item.scope == "user" else { return }
+        trashSingleItem(path: item.plistPath, displayName: item.label) {
+            self.scanStartupItems()
         }
     }
     var explorerStack: [ExplorerNode] {
@@ -396,7 +674,11 @@ final class AppStore: ObservableObject {
         demoSession.resetTransient()
         if toDemo {
             demoSession.duplicateGroups = DemoData.demoDuplicates()
+            installedApps = DemoData.demoInstalledApps()
+            startupItems = DemoData.demoStartupItems()
         } else {
+            installedApps = []
+            startupItems = []
             refreshLiveVolumeAccounting()
         }
         syncDefaultCleanupSelection()

@@ -17,7 +17,7 @@ struct SammlySpaceTests {
     @MainActor
     static func main() throws {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.3-test-\(UUID().uuidString)")
+        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-5.0.0-test-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
@@ -242,8 +242,50 @@ struct SammlySpaceTests {
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/.env")), "Sensitive .env flagged")
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/example-recovery-codes.txt")), "Sensitive recovery file flagged")
 
-        // 17. [v4.0.3] Stable release metadata check
-        check(ProductInfo.version == "4.0.3" && ProductInfo.buildNumber == "403" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.3 (Build 403) with no beta tag")
+        // 17. [v5.0.0] Stable release metadata check
+        check(ProductInfo.version == "5.0.0" && ProductInfo.buildNumber == "500" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 5.0.0 (Build 500) with no beta tag")
+
+        // 23. [v5.0.0] SafeDeletionEngine: blocks system/home/top-level/protected paths & trashes synthetic file cleanly
+        let fakeHome = tmp.appendingPathComponent("FakeHome")
+        try fm.createDirectory(at: fakeHome.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        check(!SafeDeletionEngine.validateDeletable(path: "/", protectedPaths: [], home: fakeHome).allowed, "SafeDeletion blocks /")
+        check(!SafeDeletionEngine.validateDeletable(path: "/System/Library", protectedPaths: [], home: fakeHome).allowed, "SafeDeletion blocks /System/Library")
+        check(!SafeDeletionEngine.validateDeletable(path: fakeHome.path, protectedPaths: [], home: fakeHome).allowed, "SafeDeletion blocks user home dir")
+        check(!SafeDeletionEngine.validateDeletable(path: fakeHome.appendingPathComponent("Documents").path, protectedPaths: [], home: fakeHome).allowed, "SafeDeletion blocks top-level Documents folder")
+        check(!SafeDeletionEngine.validateDeletable(path: "/Applications/Sammly Space.app", protectedPaths: [], home: fakeHome).allowed, "SafeDeletion blocks Sammly Space itself")
+        check(!SafeDeletionEngine.validateDeletable(path: "/tmp/KeepDir/sub", protectedPaths: Set(["/tmp/KeepDir"]), home: fakeHome).allowed, "SafeDeletion blocks child of protected path")
+        check(!SafeDeletionEngine.validateDeletable(path: "/tmp/KeepDir", protectedPaths: Set(["/tmp/KeepDir/Important"]), home: fakeHome).allowed, "SafeDeletion blocks parent containing protected child")
+        check(SafeDeletionEngine.validateDeletable(path: "/tmp/KeepDir2/file.tmp", protectedPaths: Set(["/tmp/KeepDir"]), home: fakeHome).allowed, "SafeDeletion allows component-boundary sibling /tmp/KeepDir2")
+
+        let disposable = tmp.appendingPathComponent("disposable-cache-file.bin")
+        try Data(repeating: 0x55, count: 4096).write(to: disposable)
+        let trashRes = SafeDeletionEngine.trashPaths([disposable.path, "/System/Library"], protectedPaths: [], home: fakeHome)
+        check(trashRes.movedPaths.count == 1 && !fm.fileExists(atPath: disposable.path), "SafeDeletion moves synthetic disposable file to macOS Trash")
+        check(trashRes.blockedPaths.contains("/System/Library"), "SafeDeletion blocks /System/Library during batch trash")
+
+        // 24. [v5.0.0] AppUninstallerDetector leftover discovery on synthetic Library tree
+        let synthLib = tmp.appendingPathComponent("SynthLib")
+        let appSupportDir = synthLib.appendingPathComponent("Application Support/DemoWidget")
+        let cacheDir = synthLib.appendingPathComponent("Caches/com.synth.demowidget")
+        let prefFile = synthLib.appendingPathComponent("Preferences/com.synth.demowidget.plist")
+        try fm.createDirectory(at: appSupportDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: prefFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 8192).write(to: appSupportDir.appendingPathComponent("data.bin"))
+        try Data(repeating: 2, count: 4096).write(to: cacheDir.appendingPathComponent("cache.bin"))
+        try Data(repeating: 3, count: 512).write(to: prefFile)
+        let leftovers = AppUninstallerDetector.findLeftovers(appName: "DemoWidget", bundleID: "com.synth.demowidget", libraryDir: synthLib)
+        check(leftovers.count == 3 && leftovers.reduce(0, { $0 + $1.sizeBytes }) > 0, "AppUninstallerDetector discovers Application Support, Caches, and Preferences leftovers with exact sizes")
+
+        // 25. [v5.0.0] StartupItemsDetector plist parsing on synthetic LaunchAgents
+        let synthAgents = tmp.appendingPathComponent("SynthAgents")
+        try fm.createDirectory(at: synthAgents, withIntermediateDirectories: true)
+        let agentPlist: [String: Any] = ["Label": "com.synth.helper", "ProgramArguments": ["/usr/bin/true"], "RunAtLoad": true, "KeepAlive": false]
+        let agentData = try PropertyListSerialization.data(fromPropertyList: agentPlist, format: .xml, options: 0)
+        try agentData.write(to: synthAgents.appendingPathComponent("com.synth.helper.plist"))
+        try agentData.write(to: synthAgents.appendingPathComponent("com.synth.paused.plist.disabled"))
+        let parsedAgents = StartupItemsDetector.readDirectory(synthAgents, scope: "user", loadedLabels: Set(["com.synth.helper"]))
+        check(parsedAgents.count == 2 && parsedAgents.contains(where: { $0.isEnabled && $0.isLoaded && $0.runAtLoad }) && parsedAgents.contains(where: { !$0.isEnabled && !$0.isLoaded }), "StartupItemsDetector parses enabled/loaded & disabled LaunchAgents plists accurately")
 
         // 22. [v4.0.3] Cleanup Planner auto-checks ONLY guaranteed-safe idle caches, NEVER review/running/protected items
         let safeIdle = CleanupPlanItem(id: "safe-idle", title: "Gradle Cache", path: "/tmp/safe-gradle", estimatedBytes: 1_000, category: "Caches", risk: .lowRiskReview, reason: "", reproducibility: "", dependencies: "", officialMethod: "", recoveryNote: "", lastMeasured: Date(), isHistorical: false, isGuaranteedSafe: true, relatedProcessRunning: false)
@@ -299,7 +341,7 @@ struct SammlySpaceTests {
         check(!relaunched.settings.demoMode && relaunched.demoModeScanPrompt == nil && relaunched.isScanning, "Switch to Real Mode & Scan exits Demo Mode, clears prompt, and launches real scan")
         relaunched.cancelScans(quiet: true)
 
-        print("ALL \(passed) SAMMLY SPACE 4.0.3 TESTS PASSED")
+        print("ALL \(passed) SAMMLY SPACE 5.0.0 TESTS PASSED")
     }
 
     static func createSparseFile(at url: URL, size: Int64) throws {

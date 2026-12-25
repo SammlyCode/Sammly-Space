@@ -100,19 +100,17 @@ struct GlassSurfaceBackground: View {
                     blendingMode: .behindWindow,
                     state: .active
                 )
-                // Lightweight tint so wallpaper blurs through richly while text stays razor-sharp
+                // Pure native vibrancy for sidebar (zero opaque wash); lightweight tint for detail canvas
                 switch role {
                 case .sidebar:
-                    (scheme == .dark
-                     ? Color(red: 0.045, green: 0.070, blue: 0.140).opacity(0.16)
-                     : Color.white.opacity(0.14))
+                    Color.clear
                 case .detail, .onboarding:
                     LinearGradient(
                         colors: scheme == .dark
-                            ? [Color(red: 0.043, green: 0.070, blue: 0.145).opacity(0.18),
-                               Color(red: 0.032, green: 0.052, blue: 0.112).opacity(0.24)]
-                            : [Color(red: 0.960, green: 0.972, blue: 0.995).opacity(0.16),
-                               Color(red: 0.925, green: 0.945, blue: 0.980).opacity(0.14)],
+                            ? [Color(red: 0.043, green: 0.070, blue: 0.145).opacity(0.14),
+                               Color(red: 0.032, green: 0.052, blue: 0.112).opacity(0.20)]
+                            : [Color(red: 0.960, green: 0.972, blue: 0.995).opacity(0.12),
+                               Color(red: 0.925, green: 0.945, blue: 0.980).opacity(0.10)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )

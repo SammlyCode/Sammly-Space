@@ -55,4 +55,4 @@ chmod +x scripts/package-release.sh
 ./scripts/package-release.sh
 ```
 
-This runs the regression test suite, compiles `arm64` and `x86_64`, combines them into a Universal binary via `lipo`, signs ad-hoc (unless `MACOS_SIGN_IDENTITY` is set), builds a compressed UDZO `.dmg` with an `Applications` symlink, and generates `dist/Sammly-Space-4.0.3-macOS-Universal.dmg.sha256` and `dist/SHA256SUMS.txt`.
+This runs the regression test suite, compiles `arm64` and `x86_64`, combines them into a Universal binary via `lipo`, signs ad-hoc (unless `MACOS_SIGN_IDENTITY` is set), builds a compressed UDZO `.dmg` with an `Applications` symlink, and generates `dist/Sammly-Space-5.0.0-macOS-Universal.dmg.sha256` and `dist/SHA256SUMS.txt`.

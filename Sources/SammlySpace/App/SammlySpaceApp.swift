@@ -21,11 +21,29 @@ struct SpaceRootView: View {
     @EnvironmentObject var store: AppStore
 
     var body: some View {
+        let isRTL = store.effectiveLanguage.layoutDirection == .rightToLeft
         ZStack {
-            // Root native glass layer stays outside language-direction .id rebuilds
-            // so NSVisualEffectView is never recreated or flipped during RTL <-> LTR switch.
-            GlassSurfaceBackground(role: .detail)
+            // Root native macOS frosted glass layers stay OUTSIDE `.id(store.effectiveLanguage)`
+            // so NSVisualEffectView is never torn down or flipped mid-layout during RTL <-> LTR switch.
+            if store.settings.onboardingCompleted {
+                HStack(spacing: 0) {
+                    if !isRTL {
+                        GlassSurfaceBackground(role: .sidebar)
+                            .frame(width: 230)
+                        Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1)
+                        GlassSurfaceBackground(role: .detail)
+                    } else {
+                        GlassSurfaceBackground(role: .detail)
+                        Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1)
+                        GlassSurfaceBackground(role: .sidebar)
+                            .frame(width: 230)
+                    }
+                }
                 .ignoresSafeArea()
+            } else {
+                GlassSurfaceBackground(role: .detail)
+                    .ignoresSafeArea()
+            }
 
             Group {
                 if !store.settings.onboardingCompleted {
@@ -46,7 +64,6 @@ struct SpaceRootView: View {
 
 private struct SpaceMainSplitShell: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
     @State private var hoveredSection: NavSection? = nil
     @State private var selectionBounce: Int = 0
 
@@ -58,21 +75,26 @@ private struct SpaceMainSplitShell: View {
                     .padding(.vertical, 2)
             }
             .scrollContentBackground(.hidden)
-            .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
+            .navigationSplitViewColumnWidth(min: 224, ideal: 230, max: 236)
             .safeAreaInset(edge: .top) {
-                HStack(spacing: 9) {
+                HStack(spacing: 11) {
                     SammlySpaceLogoMark(
-                        size: 30,
+                        size: 42,
                         isScanning: store.isScanning,
                         reduceMotion: store.shouldReduceMotion
                     )
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(ProductInfo.displayName(store.lang)).font(.callout.weight(.bold))
-                        Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
+                    .shadow(color: SpaceTheme.cyan.opacity(0.28), radius: 8, x: 0, y: 2)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ProductInfo.displayName(store.lang))
+                            .font(.headline.weight(.bold))
+                            .lineLimit(1)
+                        Text("v\(ProductInfo.version)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, 13).padding(.vertical, 12)
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -94,12 +116,7 @@ private struct SpaceMainSplitShell: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 10)
             }
-            .background(
-                (scheme == .dark
-                 ? Color(red: 0.042, green: 0.068, blue: 0.135).opacity(0.36)
-                 : Color.white.opacity(0.30))
-                .ignoresSafeArea()
-            )
+            .background(Color.clear)
             .onChange(of: store.selectedSection) { _, _ in
                 selectionBounce &+= 1
             }
@@ -159,6 +176,8 @@ private struct SpaceMainSplitShell: View {
         case .growth: SpaceGrowthView()
         case .explorer: StorageExplorerView()
         case .largeAndDuplicates: LargeFilesDuplicatesView()
+        case .uninstaller: AppUninstallerView()
+        case .startupItems: StartupItemsView()
         case .aiTools: AIToolsView()
         case .projects: ProjectsView()
         case .development: DevelopmentView()

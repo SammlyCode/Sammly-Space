@@ -14,8 +14,8 @@ enum ProductInfo {
     static let signatureEN = "Powered by Sammly — sammly.com"
     static let signatureAR = "منتج من صمملي — sammly.com"
     static let repositoryHint = "SammlyCode/Sammly-Space"
-    static let version = "4.0.3"
-    static let buildNumber = "403"
+    static let version = "5.0.0"
+    static let buildNumber = "500"
     static let bundleIdentifier = "com.sammly.mac-storage-manager"
 
     static func displayName(_ lang: AppLanguage) -> String {
@@ -87,6 +87,7 @@ struct ScanPolicy: Sendable, Equatable {
     }
 
     func isExcluded(_ path: String) -> Bool {
+        if excludedPaths.isEmpty { return false }
         let norm = Self.normalizePath(path)
         for ex in excludedPaths where !ex.isEmpty {
             if Self.isPath(norm, insideOrEqual: ex) {
@@ -96,10 +97,28 @@ struct ScanPolicy: Sendable, Equatable {
         return false
     }
 
+    func isExcludedPreNormalized(_ normPath: String) -> Bool {
+        if excludedPaths.isEmpty { return false }
+        for ex in excludedPaths where !ex.isEmpty {
+            if normPath == ex || normPath.hasPrefix(ex + "/") {
+                return true
+            }
+        }
+        return false
+    }
+
+    func isSensitivePreNormalized(_ path: String) -> Bool {
+        let last = (path as NSString).lastPathComponent.lowercased()
+        if Self.sensitiveFilePatterns.contains(where: { last.contains($0) }) {
+            return true
+        }
+        let lower = path.lowercased()
+        return lower.contains("/.ssh/") || lower.contains("/.gnupg/") || lower.contains("/keychains/")
+    }
+
     func isInsideGitInternals(_ path: String) -> Bool {
         guard skipGitInternals else { return false }
-        let norm = Self.normalizePath(path)
-        return norm.hasSuffix("/.git") || norm.contains("/.git/")
+        return path.hasSuffix("/.git") || path.contains("/.git/")
     }
 
     func isSensitive(_ url: URL) -> Bool {
@@ -270,7 +289,7 @@ enum MenuBarDisplayMode: String, Codable, CaseIterable, Identifiable {
 }
 
 enum NavSection: String, CaseIterable, Identifiable {
-    case overview, growth, explorer, largeAndDuplicates, aiTools, projects, development, services, cleanupPlanner, history, settings
+    case overview, growth, explorer, largeAndDuplicates, uninstaller, startupItems, aiTools, projects, development, services, cleanupPlanner, history, settings
     var id: String { rawValue }
 
     var symbol: String {
@@ -279,6 +298,8 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .growth: return "chart.line.uptrend.xyaxis"
         case .explorer: return "square.grid.3x3.topleft.filled"
         case .largeAndDuplicates: return "doc.on.doc"
+        case .uninstaller: return "trash.circle"
+        case .startupItems: return "bolt.circle"
         case .aiTools: return "sparkles"
         case .projects: return "folder.badge.gearshape"
         case .development: return "hammer"
@@ -299,6 +320,10 @@ enum NavSection: String, CaseIterable, Identifiable {
         case (.explorer, _): return "Storage Explorer"
         case (.largeAndDuplicates, .ar): return "الملفات الكبيرة والمكررة"
         case (.largeAndDuplicates, _): return "Large & Duplicates"
+        case (.uninstaller, .ar): return "إزالة التطبيقات وبقاياها"
+        case (.uninstaller, _): return "App Uninstaller"
+        case (.startupItems, .ar): return "عناصر بدء التشغيل"
+        case (.startupItems, _): return "Startup Items"
         case (.aiTools, .ar): return "أدوات الذكاء الاصطناعي"
         case (.aiTools, _): return "AI Tools"
         case (.projects, .ar): return "المشاريع وبيئات العمل"
@@ -973,6 +998,54 @@ struct CleanupPlanItem: Codable, Equatable, Identifiable {
         isGuaranteedSafe = try c.decodeIfPresent(Bool.self, forKey: .isGuaranteedSafe) ?? false
         relatedProcessRunning = try c.decodeIfPresent(Bool.self, forKey: .relatedProcessRunning) ?? false
     }
+}
+
+// MARK: - App Uninstaller & Startup Items (v5.0.0)
+
+struct AppLeftoverItem: Codable, Equatable, Identifiable {
+    var id: String { path }
+    var path: String
+    var kind: String
+    var sizeBytes: Int64
+}
+
+struct InstalledAppReport: Codable, Equatable, Identifiable {
+    var id: String { bundlePath }
+    var name: String
+    var bundleID: String
+    var version: String
+    var bundlePath: String
+    var appSizeBytes: Int64
+    var leftovers: [AppLeftoverItem]
+    var isRunning: Bool
+    var isUserApp: Bool
+
+    var leftoversSizeBytes: Int64 {
+        leftovers.reduce(0) { $0 + $1.sizeBytes }
+    }
+    var totalSizeBytes: Int64 {
+        appSizeBytes + leftoversSizeBytes
+    }
+}
+
+struct StartupItemReport: Codable, Equatable, Identifiable {
+    var id: String { plistPath }
+    var label: String
+    var plistPath: String
+    var executable: String
+    var scope: String // "user" | "system"
+    var isEnabled: Bool
+    var isLoaded: Bool
+    var runAtLoad: Bool
+    var keepAlive: Bool
+}
+
+struct CleanupExecutionSummary: Equatable {
+    var movedCount: Int
+    var failedCount: Int
+    var estimatedFreedBytes: Int64
+    var actualFreeDeltaBytes: Int64
+    var blockedPaths: [String]
 }
 
 // MARK: - Isolated Mode Session State (Real vs Demo never share UI state!)
