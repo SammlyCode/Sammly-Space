@@ -76,7 +76,7 @@ struct OnboardingView: View {
             }
             .padding(18)
         }
-        .background(GlassSurfaceBackground(role: .onboarding).ignoresSafeArea())
+        .background(Color.clear)
         .environment(\.layoutDirection, lang.layoutDirection)
         .environment(\.locale, lang.locale)
     }
@@ -103,7 +103,7 @@ struct OnboardingView: View {
 
     private func langTile(_ val: AppLanguage, title: String, sub: String) -> some View {
         let sel = store.settings.language == val
-        return Button { store.settings.language = val } label: {
+        return Button { store.setLanguage(val) } label: {
             SpaceCard(padding: 16) {
                 VStack(spacing: 4) {
                     Text(title).font(.headline)

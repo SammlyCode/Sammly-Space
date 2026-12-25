@@ -45,6 +45,8 @@ struct VisualEffectBackground: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
+        v.translatesAutoresizingMaskIntoConstraints = true
+        v.autoresizingMask = [.width, .height]
         v.material = material
         v.blendingMode = blendingMode
         v.state = state
@@ -54,6 +56,8 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        // Only touch changed properties; never modify frame, constraints, or layoutDirection here
+        // to avoid re-entrant AppKit _postWindowNeedsUpdateConstraints crashes on RTL <-> LTR switch.
         if nsView.material != material { nsView.material = material }
         if nsView.blendingMode != blendingMode { nsView.blendingMode = blendingMode }
         if nsView.state != state { nsView.state = state }
@@ -188,34 +192,47 @@ struct WindowGlassConfigurator: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = ConfiguratorHostView()
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = [.width, .height]
         view.autosaveName = autosaveName
         view.targetMinSize = minSize
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        guard let window = nsView.window else { return }
-        applyGlassFlags(to: window, solidFallback: a11y.reduceTransparency || a11y.increaseContrast)
-    }
-
-    fileprivate static func applyGlassFlags(to window: NSWindow, solidFallback: Bool) {
-        window.titlebarAppearsTransparent = true
-        if solidFallback {
-            window.isOpaque = true
-            window.backgroundColor = .windowBackgroundColor
-        } else {
-            window.isOpaque = false
-            window.backgroundColor = .clear
+        guard let host = nsView as? ConfiguratorHostView,
+              let window = host.window else { return }
+        let solid = a11y.reduceTransparency || a11y.increaseContrast
+        guard host.lastAppliedSolidFallback != solid else { return }
+        host.lastAppliedSolidFallback = solid
+        // Defer window mutation out of NSHostingView.layout() to avoid constraint cycles.
+        DispatchQueue.main.async { [weak window] in
+            guard let window = window else { return }
+            Self.applyGlassFlags(to: window, solidFallback: solid)
         }
     }
 
-    private func applyGlassFlags(to window: NSWindow, solidFallback: Bool) {
-        Self.applyGlassFlags(to: window, solidFallback: solidFallback)
+    fileprivate static func applyGlassFlags(to window: NSWindow, solidFallback: Bool) {
+        if window.titlebarAppearsTransparent != true {
+            window.titlebarAppearsTransparent = true
+        }
+        if solidFallback {
+            if !window.isOpaque { window.isOpaque = true }
+            if window.backgroundColor != .windowBackgroundColor {
+                window.backgroundColor = .windowBackgroundColor
+            }
+        } else {
+            if window.isOpaque { window.isOpaque = false }
+            if window.backgroundColor != .clear {
+                window.backgroundColor = .clear
+            }
+        }
     }
 
     final class ConfiguratorHostView: NSView {
         var autosaveName: String = "SammlySpaceMainWindow"
         var targetMinSize: NSSize = NSSize(width: 1060, height: 720)
+        var lastAppliedSolidFallback: Bool? = nil
         private weak var configuredWindow: NSWindow?
 
         override func viewDidMoveToWindow() {
@@ -223,29 +240,36 @@ struct WindowGlassConfigurator: NSViewRepresentable {
             guard let window = self.window, window !== configuredWindow else { return }
             configuredWindow = window
 
-            window.minSize = targetMinSize
-            window.contentMinSize = targetMinSize
+            let autosave = self.autosaveName
+            let minSz = self.targetMinSize
+            // Defer all frame/minSize/autosave changes outside AppKit's layout/display cycle.
+            DispatchQueue.main.async { [weak window, weak self] in
+                guard let window = window else { return }
+                window.minSize = minSz
+                window.contentMinSize = minSz
 
-            let ws = NSWorkspace.shared
-            let solid = ws.accessibilityDisplayShouldReduceTransparency || ws.accessibilityDisplayShouldIncreaseContrast
-            WindowGlassConfigurator.applyGlassFlags(to: window, solidFallback: solid)
+                let ws = NSWorkspace.shared
+                let solid = ws.accessibilityDisplayShouldReduceTransparency || ws.accessibilityDisplayShouldIncreaseContrast
+                self?.lastAppliedSolidFallback = solid
+                WindowGlassConfigurator.applyGlassFlags(to: window, solidFallback: solid)
 
-            let frameKey = "NSWindow Frame \(autosaveName)"
-            let hasSavedFrame = UserDefaults.standard.string(forKey: frameKey) != nil
-            if !hasSavedFrame {
-                if let screen = window.screen ?? NSScreen.main {
-                    let vf = screen.visibleFrame
-                    let targetW = min(max(targetMinSize.width, min(1320, vf.width * 0.85)), max(targetMinSize.width, vf.width - 24))
-                    let targetH = min(max(targetMinSize.height, min(860, vf.height * 0.85)), max(targetMinSize.height, vf.height - 24))
-                    let originX = vf.minX + (vf.width - targetW) / 2.0
-                    let originY = vf.minY + (vf.height - targetH) / 2.0
-                    window.setFrame(NSRect(x: originX, y: originY, width: targetW, height: targetH), display: true)
-                } else {
-                    window.setContentSize(NSSize(width: 1320, height: 860))
-                    window.center()
+                let frameKey = "NSWindow Frame \(autosave)"
+                let hasSavedFrame = UserDefaults.standard.string(forKey: frameKey) != nil
+                if !hasSavedFrame {
+                    if let screen = window.screen ?? NSScreen.main {
+                        let vf = screen.visibleFrame
+                        let targetW = min(max(minSz.width, min(1320, vf.width * 0.85)), max(minSz.width, vf.width - 24))
+                        let targetH = min(max(minSz.height, min(860, vf.height * 0.85)), max(minSz.height, vf.height - 24))
+                        let originX = vf.minX + (vf.width - targetW) / 2.0
+                        let originY = vf.minY + (vf.height - targetH) / 2.0
+                        window.setFrame(NSRect(x: originX, y: originY, width: targetW, height: targetH), display: true)
+                    } else {
+                        window.setContentSize(NSSize(width: 1320, height: 860))
+                        window.center()
+                    }
                 }
+                window.setFrameAutosaveName(autosave)
             }
-            window.setFrameAutosaveName(autosaveName)
         }
     }
 }
@@ -309,11 +333,18 @@ enum SammlyBrandAsset {
 }
 
 /// Official circular Sammly logo framed by a subtle segmented storage capacity ring.
+/// Outer APFS ring smoothly rotates with a soft cyan glow ONLY while scanning (respects Reduce Motion).
 struct SammlySpaceLogoMark: View {
     var size: CGFloat = 28
     var showSquircle: Bool = true
+    var isScanning: Bool = false
+    var reduceMotion: Bool = false
+
+    @State private var ringAngle: Double = 0
+    @State private var glowPulse: Bool = false
 
     var body: some View {
+        let activeSpin = isScanning && !reduceMotion
         ZStack {
             if showSquircle {
                 RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
@@ -323,25 +354,28 @@ struct SammlySpaceLogoMark: View {
                     .fill(Color(red: 0.059, green: 0.090, blue: 0.165))
             }
 
-            // Segmented APFS-inspired capacity ring
-            Circle()
-                .stroke(Color.white.opacity(0.10), lineWidth: size * 0.068)
-                .padding(size * 0.12)
-            Circle()
-                .trim(from: 0, to: 0.50)
-                .stroke(LinearGradient(colors: [SpaceTheme.primary, SpaceTheme.cyan], startPoint: .topLeading, endPoint: .bottomTrailing), style: StrokeStyle(lineWidth: size * 0.072, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(size * 0.12)
-            Circle()
-                .trim(from: 0.57, to: 0.74)
-                .stroke(SpaceTheme.success, style: StrokeStyle(lineWidth: size * 0.072, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(size * 0.12)
-            Circle()
-                .trim(from: 0.80, to: 0.91)
-                .stroke(SpaceTheme.warning, style: StrokeStyle(lineWidth: size * 0.072, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .padding(size * 0.12)
+            // Rotating segmented APFS-inspired capacity ring
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.10), lineWidth: size * 0.068)
+                    .padding(size * 0.12)
+                Circle()
+                    .trim(from: 0, to: 0.50)
+                    .stroke(LinearGradient(colors: [SpaceTheme.primary, SpaceTheme.cyan], startPoint: .topLeading, endPoint: .bottomTrailing), style: StrokeStyle(lineWidth: size * 0.072, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(size * 0.12)
+                Circle()
+                    .trim(from: 0.57, to: 0.74)
+                    .stroke(SpaceTheme.success, style: StrokeStyle(lineWidth: size * 0.072, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(size * 0.12)
+                Circle()
+                    .trim(from: 0.80, to: 0.91)
+                    .stroke(SpaceTheme.warning, style: StrokeStyle(lineWidth: size * 0.072, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(size * 0.12)
+            }
+            .rotationEffect(.degrees(activeSpin ? ringAngle : 0))
 
             // Crisp white circular plate + official Sammly circular logo
             Circle()
@@ -361,16 +395,43 @@ struct SammlySpaceLogoMark: View {
             }
         }
         .frame(width: size, height: size)
+        .shadow(color: activeSpin ? SpaceTheme.cyan.opacity(glowPulse ? 0.55 : 0.18) : .clear, radius: activeSpin ? (glowPulse ? 10 : 4) : 0)
         .overlay(
             Group {
                 if showSquircle {
                     RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                        .strokeBorder(SpaceTheme.cyan.opacity(0.28), lineWidth: 0.7)
+                        .strokeBorder(SpaceTheme.cyan.opacity(activeSpin ? 0.65 : 0.28), lineWidth: 0.8)
                 } else {
-                    Circle().strokeBorder(SpaceTheme.cyan.opacity(0.28), lineWidth: 0.7)
+                    Circle().strokeBorder(SpaceTheme.cyan.opacity(activeSpin ? 0.65 : 0.28), lineWidth: 0.8)
                 }
             }
         )
+        .onChange(of: activeSpin) { _, spinning in
+            if spinning {
+                ringAngle = 0
+                withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
+                    ringAngle = 360
+                }
+                withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+                    glowPulse = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    ringAngle = 0
+                    glowPulse = false
+                }
+            }
+        }
+        .onAppear {
+            if activeSpin {
+                withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
+                    ringAngle = 360
+                }
+                withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+                    glowPulse = true
+                }
+            }
+        }
         .accessibilityLabel("Sammly Space Logo")
     }
 }
@@ -426,6 +487,238 @@ struct ScanActivityIcon: View {
             Image(systemName: systemName)
                 .symbolEffect(.pulse, isActive: animate)
         }
+    }
+}
+
+/// Tactile bouncing SF Symbol helper respecting Reduce Motion (macOS 14+).
+struct BouncingSymbolIcon<V: Equatable>: View {
+    let systemName: String
+    let trigger: V
+    let reduceMotion: Bool
+    var isPulsing: Bool = false
+
+    var body: some View {
+        if reduceMotion {
+            Image(systemName: systemName)
+        } else {
+            Image(systemName: systemName)
+                .symbolEffect(.bounce, value: trigger)
+                .symbolEffect(.pulse, isActive: isPulsing)
+        }
+    }
+}
+
+/// Rotating radar sweep + pulsing ring used in the Live Scanning HUD.
+struct RadarSweepDiskIcon: View {
+    let isScanning: Bool
+    let justCompleted: Bool
+    let reduceMotion: Bool
+
+    @State private var sweepAngle: Double = 0
+    @State private var pulseScale: CGFloat = 0.88
+
+    var body: some View {
+        let animate = isScanning && !reduceMotion
+        ZStack {
+            if justCompleted && !isScanning {
+                Circle()
+                    .fill(SpaceTheme.success.opacity(0.18))
+                    .frame(width: 44, height: 44)
+                if reduceMotion {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(SpaceTheme.success)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(SpaceTheme.success)
+                        .symbolEffect(.bounce, value: justCompleted)
+                }
+            } else {
+                // Soft expanding pulse ring
+                Circle()
+                    .stroke(SpaceTheme.cyan.opacity(animate ? 0.42 : 0.16), lineWidth: 1.5)
+                    .frame(width: 44, height: 44)
+                    .scaleEffect(animate ? pulseScale : 1.0)
+
+                // Radar sweep arc
+                Circle()
+                    .trim(from: 0.0, to: 0.34)
+                    .stroke(
+                        AngularGradient(
+                            colors: [.clear, SpaceTheme.primary, SpaceTheme.cyan],
+                            center: .center
+                        ),
+                        style: StrokeStyle(lineWidth: 3.2, lineCap: .round)
+                    )
+                    .frame(width: 38, height: 38)
+                    .rotationEffect(.degrees(animate ? sweepAngle : -90))
+
+                // Center disk icon
+                Image(systemName: "internaldrive.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(LinearGradient(colors: [SpaceTheme.primary, SpaceTheme.cyan], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .symbolEffect(.pulse, isActive: animate)
+            }
+        }
+        .frame(width: 48, height: 48)
+        .onAppear { startAnimationsIfNeeded(animate) }
+        .onChange(of: animate) { _, nv in startAnimationsIfNeeded(nv) }
+    }
+
+    private func startAnimationsIfNeeded(_ animate: Bool) {
+        if animate {
+            sweepAngle = 0
+            pulseScale = 0.86
+            withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
+                sweepAngle = 360
+            }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulseScale = 1.12
+            }
+        } else {
+            sweepAngle = 0
+            pulseScale = 1.0
+        }
+    }
+}
+
+/// Sleek sweeping progress bar (indeterminate glowing shimmer while scanning, solid green on finish).
+struct LiveScanProgressBar: View {
+    let isScanning: Bool
+    let justCompleted: Bool
+    let reduceMotion: Bool
+
+    @State private var shimmerOffset: CGFloat = -0.35
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.18))
+                if justCompleted && !isScanning {
+                    Capsule()
+                        .fill(LinearGradient(colors: [SpaceTheme.success, SpaceTheme.cyan], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: w)
+                        .animation(SpaceTheme.spring(reduceMotion: reduceMotion), value: justCompleted)
+                } else if reduceMotion {
+                    Capsule()
+                        .fill(LinearGradient(colors: [SpaceTheme.primary, SpaceTheme.cyan], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: w * 0.55)
+                } else {
+                    Capsule()
+                        .fill(LinearGradient(colors: [SpaceTheme.primary.opacity(0.25), SpaceTheme.primary, SpaceTheme.cyan, SpaceTheme.primary.opacity(0.25)], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(80, w * 0.36))
+                        .offset(x: shimmerOffset * w)
+                }
+            }
+            .clipShape(Capsule())
+        }
+        .frame(height: 6)
+        .onAppear { startShimmer() }
+        .onChange(of: isScanning) { _, _ in startShimmer() }
+    }
+
+    private func startShimmer() {
+        guard isScanning && !reduceMotion else {
+            shimmerOffset = 0
+            return
+        }
+        shimmerOffset = -0.38
+        withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: false)) {
+            shimmerOffset = 1.05
+        }
+    }
+}
+
+/// Live Scanning HUD shown immediately when Quick Scan or Analyze Folder runs.
+struct LiveScanningHUD: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        let lang = store.lang
+        let sys = store.settings.unitSystem
+        let priv = store.settings.privacyMode
+        let reduceMotion = store.shouldReduceMotion
+        let folderDisplay: String = {
+            let raw = store.liveCurrentFolder
+            if raw.isEmpty {
+                return lang == .ar ? "حاوية APFS والجذور المختارة" : "APFS Container & selected folders"
+            }
+            return store.privacy.redactPath(raw, enabled: priv)
+        }()
+
+        SpaceCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 12) {
+                    RadarSweepDiskIcon(
+                        isScanning: store.isScanning,
+                        justCompleted: store.scanJustCompleted,
+                        reduceMotion: reduceMotion
+                    )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(store.scanJustCompleted && !store.isScanning
+                                 ? (lang == .ar ? "اكتمل الفحص بنجاح" : "Scan Completed")
+                                 : (store.scanStage.isEmpty ? (lang == .ar ? "جارٍ الفحص الحي..." : "Live Scan in Progress...") : store.scanStage))
+                                .font(.callout.weight(.bold))
+                                .foregroundStyle(store.scanJustCompleted && !store.isScanning ? SpaceTheme.success : .primary)
+                            if store.isScanning {
+                                StatusPill(text: lang == .ar ? "مباشر" : "Live", color: SpaceTheme.cyan, icon: "dot.radiowaves.left.and.right")
+                            }
+                        }
+                        if !folderDisplay.isEmpty && store.isScanning {
+                            LTRPathText(text: folderDisplay, font: .caption2.monospaced(), color: .secondary, lineLimit: 1)
+                        } else if store.scanJustCompleted {
+                            Text(lang == .ar ? "تم تحديث جميع المؤشرات والرسوم البيانية." : "All storage metrics and charts are up to date.")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    // Fast live counters
+                    HStack(spacing: 16) {
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text("\(store.liveScannedFiles.formatted())")
+                                .font(.callout.weight(.bold).monospacedDigit())
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                            Text(lang == .ar ? "ملف" : "files")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(StorageUnits.format(store.liveScannedBytes, system: sys, decimals: 1))
+                                .font(.callout.weight(.bold).monospacedDigit())
+                                .foregroundStyle(SpaceTheme.cyan)
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                            Text(lang == .ar ? "تم فحصه" : "scanned")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if store.isScanning {
+                        Button(lang == .ar ? "إلغاء" : "Cancel") {
+                            store.cancelScans()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                LiveScanProgressBar(
+                    isScanning: store.isScanning,
+                    justCompleted: store.scanJustCompleted,
+                    reduceMotion: reduceMotion
+                )
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    (store.scanJustCompleted && !store.isScanning ? SpaceTheme.success : SpaceTheme.cyan).opacity(0.45),
+                    lineWidth: 1
+                )
+        )
     }
 }
 
@@ -511,16 +804,29 @@ struct SpaceMetricCard: View {
     let symbol: String
     let tint: Color
     var reduceMotion: Bool = false
+    var bounceTrigger: Int = 0
+    var isLivePulse: Bool = false
+
+    @State private var isHovered: Bool = false
 
     var body: some View {
         SpaceCard(padding: 11, fillHeight: true) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Image(systemName: symbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(tint)
-                        .frame(width: 24, height: 24)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(0.16)))
+                    Group {
+                        if reduceMotion {
+                            Image(systemName: symbol)
+                        } else {
+                            Image(systemName: symbol)
+                                .symbolEffect(.bounce, value: bounceTrigger)
+                                .symbolEffect(.bounce, value: isHovered)
+                                .symbolEffect(.pulse, isActive: isLivePulse)
+                        }
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.opacity(isHovered ? 0.24 : 0.16)))
                     Spacer()
                 }
                 Text(value)
@@ -533,6 +839,7 @@ struct SpaceMetricCard: View {
                 Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
         }
+        .onHover { h in isHovered = h }
     }
 }
 
@@ -605,10 +912,13 @@ struct SpaceCapacityRing: View {
     var size: CGFloat = 136
     var lineWidth: CGFloat = 14
     var reduceMotion: Bool = false
+    var isScanning: Bool = false
 
     @State private var shown: Double = 0
+    @State private var sweepAngle: Double = 0
 
     var body: some View {
+        let animateSweep = isScanning && !reduceMotion
         ZStack {
             Circle().stroke(tint.opacity(0.14), lineWidth: lineWidth)
             Circle()
@@ -618,6 +928,16 @@ struct SpaceCapacityRing: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
+            if animateSweep {
+                Circle()
+                    .trim(from: 0, to: 0.22)
+                    .stroke(
+                        AngularGradient(colors: [.clear, SpaceTheme.cyan.opacity(0.95)], center: .center),
+                        style: StrokeStyle(lineWidth: lineWidth * 0.65, lineCap: .round)
+                    )
+                    .frame(width: size - lineWidth * 1.9, height: size - lineWidth * 1.9)
+                    .rotationEffect(.degrees(sweepAngle))
+            }
             VStack(spacing: 1) {
                 Text("\(percentInt)%")
                     .font(.system(size: size > 110 ? 28 : 20, weight: .bold, design: .rounded))
@@ -634,10 +954,25 @@ struct SpaceCapacityRing: View {
         .onAppear {
             if reduceMotion { shown = usedFraction }
             else { withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { shown = usedFraction } }
+            startSweepIfNeeded(animateSweep)
         }
         .onChange(of: usedFraction) { _, nv in
             if reduceMotion { shown = nv }
             else { withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) { shown = nv } }
+        }
+        .onChange(of: animateSweep) { _, nv in
+            startSweepIfNeeded(nv)
+        }
+    }
+
+    private func startSweepIfNeeded(_ active: Bool) {
+        if active {
+            sweepAngle = 0
+            withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                sweepAngle = 360
+            }
+        } else {
+            sweepAngle = 0
         }
     }
 }
@@ -827,6 +1162,7 @@ struct SpaceSegmentedControl<T: Hashable>: View {
     let options: [(T, String)]
     @Binding var selection: T
     var reduceMotion: Bool = false
+    var animateSelection: Bool = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -834,7 +1170,11 @@ struct SpaceSegmentedControl<T: Hashable>: View {
             ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
                 let active = selection == opt.0
                 Button {
-                    withAnimation(SpaceTheme.spring(reduceMotion: reduceMotion)) { selection = opt.0 }
+                    if animateSelection && !reduceMotion {
+                        withAnimation(SpaceTheme.spring(reduceMotion: reduceMotion)) { selection = opt.0 }
+                    } else {
+                        selection = opt.0
+                    }
                 } label: {
                     Text(opt.1)
                         .font(.caption.weight(.semibold))

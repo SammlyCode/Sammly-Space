@@ -14,8 +14,8 @@ enum ProductInfo {
     static let signatureEN = "Powered by Sammly — sammly.com"
     static let signatureAR = "منتج من صمملي — sammly.com"
     static let repositoryHint = "SammlyCode/Sammly-Space"
-    static let version = "4.0.0"
-    static let buildNumber = "400"
+    static let version = "4.0.1"
+    static let buildNumber = "401"
     static let bundleIdentifier = "com.sammly.mac-storage-manager"
 
     static func displayName(_ lang: AppLanguage) -> String {
@@ -149,10 +149,16 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     case system, ar, en
     var id: String { rawValue }
 
+    static func resolveSystemLanguage(preferredLanguages: [String] = Locale.preferredLanguages) -> AppLanguage {
+        guard let first = preferredLanguages.first?.lowercased() else { return .en }
+        if first.hasPrefix("ar") { return .ar }
+        if first.hasPrefix("en") { return .en }
+        return .en
+    }
+
     var resolved: AppLanguage {
         if self != .system { return self }
-        let pref = Locale.preferredLanguages.first ?? "en"
-        return pref.hasPrefix("ar") ? .ar : .en
+        return Self.resolveSystemLanguage()
     }
 
     var layoutDirection: LayoutDirection {

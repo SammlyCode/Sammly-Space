@@ -30,6 +30,9 @@ struct AIToolsView: View {
                             SpaceCard(padding: 15, fillHeight: true) {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
+                                        Image(systemName: "sparkles")
+                                            .foregroundStyle(Color(red: 0.925, green: 0.282, blue: 0.600))
+                                            .symbolEffect(.variableColor.iterative, isActive: tool.isInstalledApp && !store.shouldReduceMotion)
                                         Text(tool.name).font(.headline)
                                         Spacer()
                                         StatusPill(text: tool.isInstalledApp ? (lang == .ar ? "مثبت" : "Installed") : (lang == .ar ? "بيانات فقط" : "Data Only"), color: tool.isInstalledApp ? SpaceTheme.success : .secondary)
@@ -112,10 +115,10 @@ struct ProjectsView: View {
                 }
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                    SpaceMetricCard(title: lang == .ar ? "مشاريع رئيسية" : "Canonical Projects", value: "\(canonical.count)", detail: lang == .ar ? "هوية Git مستقلة" : "Distinct Git roots", symbol: "folder.fill", tint: SpaceTheme.primary, reduceMotion: store.shouldReduceMotion)
-                    SpaceMetricCard(title: lang == .ar ? "فروع عمل مرتبطة" : "Linked Worktrees", value: "\(wtTotal + linked.count)", detail: lang == .ar ? "مجمّعة تحت الأصل" : "Grouped under parent", symbol: "arrow.triangle.branch", tint: SpaceTheme.cyan, reduceMotion: store.shouldReduceMotion)
-                    SpaceMetricCard(title: lang == .ar ? "ملفات سائبة بالجذر" : "Loose Root Files", value: "\(loose.count)", detail: lang == .ar ? "معاينة تنظيم فقط" : "Preview suggestions", symbol: "doc.badge.ellipsis", tint: loose.isEmpty ? SpaceTheme.success : SpaceTheme.warning, reduceMotion: store.shouldReduceMotion)
-                    SpaceMetricCard(title: lang == .ar ? "روابط تالفة" : "Broken References", value: "\(broken)", detail: lang == .ar ? "فحص محلي" : "Local inspection", symbol: "link", tint: broken == 0 ? SpaceTheme.success : SpaceTheme.critical, reduceMotion: store.shouldReduceMotion)
+                    SpaceMetricCard(title: lang == .ar ? "مشاريع رئيسية" : "Canonical Projects", value: "\(canonical.count)", detail: lang == .ar ? "هوية Git مستقلة" : "Distinct Git roots", symbol: "folder.fill", tint: SpaceTheme.primary, reduceMotion: store.shouldReduceMotion, bounceTrigger: store.scanCompletionToken)
+                    SpaceMetricCard(title: lang == .ar ? "فروع عمل مرتبطة" : "Linked Worktrees", value: "\(wtTotal + linked.count)", detail: lang == .ar ? "مجمّعة تحت الأصل" : "Grouped under parent", symbol: "arrow.triangle.branch", tint: SpaceTheme.cyan, reduceMotion: store.shouldReduceMotion, bounceTrigger: store.scanCompletionToken)
+                    SpaceMetricCard(title: lang == .ar ? "ملفات سائبة بالجذر" : "Loose Root Files", value: "\(loose.count)", detail: lang == .ar ? "معاينة تنظيم فقط" : "Preview suggestions", symbol: "doc.badge.ellipsis", tint: loose.isEmpty ? SpaceTheme.success : SpaceTheme.warning, reduceMotion: store.shouldReduceMotion, bounceTrigger: store.scanCompletionToken, isLivePulse: !loose.isEmpty)
+                    SpaceMetricCard(title: lang == .ar ? "روابط تالفة" : "Broken References", value: "\(broken)", detail: lang == .ar ? "فحص محلي" : "Local inspection", symbol: "link", tint: broken == 0 ? SpaceTheme.success : SpaceTheme.critical, reduceMotion: store.shouldReduceMotion, bounceTrigger: store.scanCompletionToken, isLivePulse: broken > 0)
                 }
 
                 if canonical.isEmpty {
@@ -542,8 +545,12 @@ struct SettingsView: View {
                 controlRow(lang == .ar ? "اللغة" : "Language") {
                     SpaceSegmentedControl(
                         options: AppLanguage.allCases.map { ($0, $0.title(lang)) },
-                        selection: $store.settings.language,
-                        reduceMotion: store.shouldReduceMotion
+                        selection: Binding(
+                            get: { store.settings.language },
+                            set: { store.setLanguage($0) }
+                        ),
+                        reduceMotion: store.shouldReduceMotion,
+                        animateSelection: false
                     )
                 }
                 controlRow(lang == .ar ? "الوحدات" : "Units") {

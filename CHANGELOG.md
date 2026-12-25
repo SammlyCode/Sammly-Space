@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.0.1 (Build 401) — Stability, Live Scan HUD & Native Motion
+
+### Fixes
+- **System-Matched Default Language:** Fresh installs now always save `AppLanguage.system` and follow `Locale.preferredLanguages` (English on English Macs, Arabic on Arabic Macs, English fallback for unsupported languages), without being overridden by legacy v2 `sm.lang` defaults.
+- **Fixed RTL ↔ LTR Crash (`_postWindowNeedsUpdateConstraints`):**
+  - Isolated the root `NSVisualEffectView` background completely outside the language-scoped `.id(store.effectiveLanguage)` content subtree in `SpaceRootView`.
+  - Replaced `NSVisualEffectView` inside `NavigationSplitView`'s sidebar with a lightweight pure-SwiftUI translucent tint over the root native glass surface so switching between Arabic and English never tears down or flips AppKit visual effect views mid-layout.
+  - Set `translatesAutoresizingMaskIntoConstraints = true` and `autoresizingMask = [.width, .height]` on `VisualEffectBackground` and `WindowGlassConfigurator`, and deferred all window frame/minSize/opacity updates outside `NSHostingView.layout()` via `DispatchQueue.main.async`.
+  - Added safe `AppStore.setLanguage(_:)` with `Transaction.disablesAnimations = true` and disabled segmented-control spring animation on the language picker.
+
+### Enhancements
+- **Live Scanning HUD:** Clicking `Quick Scan` or `Analyze Folder` now displays a frosted-glass **Live Scanning HUD** with a rotating radar sweep disk icon, live `.contentTransition(.numericText())` file & byte counters, active folder path (privacy-redacted when enabled), sweeping progress bar, **Cancel** button, minimum crisp visual sweep (`~480ms`), and a green `checkmark.circle.fill` bounce animation on completion.
+- **Native SF Symbols Motion (`macOS 14+`):** Added balanced native `symbolEffect` animations across the Sidebar (bounce on select/hover + active glow), KPI/Service/AI/Project cards (bounce on scan refresh & pulse/variableColor on active items), Menu Bar & action buttons, and the Sammly circular logo mark (outer ring rotates with a soft cyan aura while scanning only). Strictly respects `Reduce Motion`.
+- **Tests:** Expanded regression suite to **65** passing tests covering system language resolution and fallback.
+
 ## 4.0.0 (Build 400) — Stable Release
 
 ### Highlights

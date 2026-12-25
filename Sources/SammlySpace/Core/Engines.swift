@@ -235,6 +235,13 @@ struct MultiRootScanResult: Equatable {
     var coveragePartial: Bool
 }
 
+struct ScanProgressUpdate: Sendable {
+    var filesScanned: Int
+    var bytesScanned: Int64
+    var currentFolder: String
+    var stage: String
+}
+
 enum NativeScannerEngine {
     static func isSensitivePath(_ url: URL) -> Bool {
         ScanPolicy().isSensitive(url)
@@ -258,7 +265,8 @@ enum NativeScannerEngine {
         maxDepth: Int = 2,
         fileLimitPerDir: Int = 50_000,
         policy: ScanPolicy = ScanPolicy(),
-        token: ScanToken = ScanToken()
+        token: ScanToken = ScanToken(),
+        onProgress: ((ScanProgressUpdate) -> Void)? = nil
     ) -> MultiRootScanResult {
         var seenFileIDs = Set<String>()
         var categoryTotals: [String: Int64] = [:]
@@ -271,6 +279,22 @@ enum NativeScannerEngine {
         var ioErrors = 0
         var partial = false
         var rootNodes: [ExplorerNode] = []
+        var lastEmitTime: CFAbsoluteTime = 0
+        var activeFolder: String = ""
+
+        func emitProgress(folder: String? = nil, force: Bool = false) {
+            if let f = folder { activeFolder = f }
+            guard let cb = onProgress else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            if !force && (now - lastEmitTime) < 0.065 { return }
+            lastEmitTime = now
+            cb(ScanProgressUpdate(
+                filesScanned: totalFiles,
+                bytesScanned: totalAllocated,
+                currentFolder: activeFolder,
+                stage: "scanning"
+            ))
+        }
 
         // Sort roots shallowest-first so canonical parent trees claim overlapping child files cleanly
         let normalizedRoots = roots
@@ -303,6 +327,9 @@ enum NativeScannerEngine {
             totalLogical += l
             totalAllocated += a
             totalFiles += 1
+            if totalFiles % 25 == 0 {
+                emitProgress()
+            }
             return (l, a, true)
         }
 
@@ -368,6 +395,9 @@ enum NativeScannerEngine {
                             lSum += rec.logical
                             aSum += rec.alloc
                             count += 1
+                            if count % 40 == 0 {
+                                emitProgress(folder: f.deletingLastPathComponent().path)
+                            }
                         }
                     }
                 }
@@ -377,6 +407,7 @@ enum NativeScannerEngine {
 
         func walk(_ url: URL, depth: Int, allowedRoot: String) -> ExplorerNode {
             let normPath = ScanPolicy.normalizePath(url.path)
+            emitProgress(folder: normPath)
             if token.isCancelled {
                 partial = true
                 return ExplorerNode(name: url.lastPathComponent, path: normPath, logicalBytes: 0, allocatedBytes: 0, category: classifyCategory(for: url), isDirectory: true, permissionRestricted: false, skippedCloudPlaceholders: 0, children: [], fileCount: 0, growthBytes: nil, coveragePartial: true)

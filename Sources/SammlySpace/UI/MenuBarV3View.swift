@@ -4,6 +4,8 @@ import SwiftUI
 struct MenuBarPopoverV3: View {
     @EnvironmentObject var store: AppStore
     let openDashboard: () -> Void
+    @State private var quickTapCount: Int = 0
+    @State private var analyzeTapCount: Int = 0
 
     var body: some View {
         let lang = store.lang
@@ -19,7 +21,11 @@ struct MenuBarPopoverV3: View {
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                SammlySpaceLogoMark(size: 32)
+                SammlySpaceLogoMark(
+                    size: 32,
+                    isScanning: store.isScanning,
+                    reduceMotion: store.shouldReduceMotion
+                )
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ProductInfo.displayName(lang)).font(.callout.weight(.bold))
                 if store.settings.demoMode {
@@ -47,7 +53,8 @@ struct MenuBarPopoverV3: View {
                     subtitle: lang == .ar ? "مستخدم" : "used",
                     tint: health.color,
                     size: 92, lineWidth: 10,
-                    reduceMotion: store.shouldReduceMotion
+                    reduceMotion: store.shouldReduceMotion,
+                    isScanning: store.isScanning
                 )
                 VStack(alignment: .leading, spacing: 4) {
                     Text(lang == .ar ? "المتاح حاليًا" : "Available").font(.caption).foregroundStyle(.secondary)
@@ -80,22 +87,35 @@ struct MenuBarPopoverV3: View {
 
             Divider()
             HStack(spacing: 8) {
-                Button { store.runScan(fullDepth: false) } label: {
+                Button {
+                    quickTapCount &+= 1
+                    store.runScan(fullDepth: false)
+                } label: {
                     HStack(spacing: 5) {
-                        ScanActivityIcon(systemName: "arrow.clockwise", isActive: store.isScanning, reduceMotion: store.shouldReduceMotion)
-                        Text(lang == .ar ? "فحص سريع" : "Quick Scan")
+                        if store.shouldReduceMotion {
+                            Image(systemName: "arrow.clockwise")
+                        } else {
+                            ScanActivityIcon(systemName: "arrow.clockwise", isActive: store.isScanning, reduceMotion: store.shouldReduceMotion)
+                                .symbolEffect(.bounce, value: quickTapCount)
+                        }
+                        Text(store.isScanning ? (lang == .ar ? "جارٍ..." : "Scanning...") : (lang == .ar ? "فحص سريع" : "Quick Scan"))
                     }
                 }
                 .buttonStyle(.borderedProminent).tint(SpaceTheme.primary)
                 .disabled(store.isScanning)
 
                 Button {
+                    analyzeTapCount &+= 1
                     NSApp.activate(ignoringOtherApps: true)
                     openDashboard()
                     store.analyzeSingleFolderOneShot()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "folder.badge.plus")
+                        BouncingSymbolIcon(
+                            systemName: "folder.badge.plus",
+                            trigger: analyzeTapCount,
+                            reduceMotion: store.shouldReduceMotion
+                        )
                         Text(lang == .ar ? "تحليل مجلد" : "Analyze Folder")
                     }
                     .font(.caption.weight(.semibold))

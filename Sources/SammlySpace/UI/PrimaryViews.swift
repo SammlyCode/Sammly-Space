@@ -5,6 +5,8 @@ import SwiftUI
 
 struct OverviewView: View {
     @EnvironmentObject var store: AppStore
+    @State private var quickScanTapCount: Int = 0
+    @State private var analyzeTapCount: Int = 0
 
     var body: some View {
         let lang = store.lang
@@ -69,17 +71,32 @@ struct OverviewView: View {
                         .buttonStyle(.bordered)
                     }
 
-                    Button { store.runScan(fullDepth: false) } label: {
+                    Button {
+                        quickScanTapCount &+= 1
+                        store.runScan(fullDepth: false)
+                    } label: {
                         HStack(spacing: 6) {
-                            ScanActivityIcon(systemName: "arrow.clockwise", isActive: store.isScanning, reduceMotion: store.shouldReduceMotion)
+                            if store.shouldReduceMotion {
+                                Image(systemName: "arrow.clockwise")
+                            } else {
+                                ScanActivityIcon(systemName: "arrow.clockwise", isActive: store.isScanning, reduceMotion: store.shouldReduceMotion)
+                                    .symbolEffect(.bounce, value: quickScanTapCount)
+                            }
                             Text(store.isScanning ? (lang == .ar ? "جارٍ الفحص..." : "Scanning...") : (lang == .ar ? "فحص سريع" : "Quick Scan"))
                         }
                     }
                     .buttonStyle(.borderedProminent).tint(SpaceTheme.primary).disabled(store.isScanning)
 
-                    Button { store.analyzeSingleFolderOneShot() } label: {
+                    Button {
+                        analyzeTapCount &+= 1
+                        store.analyzeSingleFolderOneShot()
+                    } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "folder.badge.plus")
+                            BouncingSymbolIcon(
+                                systemName: "folder.badge.plus",
+                                trigger: analyzeTapCount,
+                                reduceMotion: store.shouldReduceMotion
+                            )
                             Text(lang == .ar ? "تحليل مجلد" : "Analyze Folder")
                         }
                         .font(.callout.weight(.medium))
@@ -88,6 +105,12 @@ struct OverviewView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isScanning)
+                }
+
+                // Live Scanning HUD (radar sweep, live file/byte counters, current folder, progress bar & Cancel)
+                if store.isScanning || store.scanJustCompleted {
+                    LiveScanningHUD()
+                        .transition(store.shouldReduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                 }
 
                 // Actionable Demo Mode scan prompt banner (never traps the user in a passive message!)
@@ -146,7 +169,7 @@ struct OverviewView: View {
                         }
                     }
                 }
-                if let toast = store.statusToast {
+                if let toast = store.statusToast, !store.scanJustCompleted {
                     SpaceCard(padding: 10) {
                         HStack {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(SpaceTheme.success)
@@ -171,7 +194,8 @@ struct OverviewView: View {
                                     subtitle: lang == .ar ? "مستخدم" : "used",
                                     tint: health.color,
                                     size: 106, lineWidth: 11,
-                                    reduceMotion: store.shouldReduceMotion
+                                    reduceMotion: store.shouldReduceMotion,
+                                    isScanning: store.isScanning
                                 )
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 8) {
@@ -264,11 +288,21 @@ struct OverviewView: View {
                         }
                     }
 
-                    // Persona-aware KPI row (balanced 4-column grid)
+                    // Persona-aware KPI row (balanced 4-column grid with native SF Symbol bounce/pulse)
                     let kpis = buildPersonaKPIs(snap: snap, sys: sys, lang: lang)
+                    let hasRunningSvc = snap.services.contains(where: \.running)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 11), count: kpis.count), spacing: 11) {
                         ForEach(kpis, id: \.0) { k in
-                            SpaceMetricCard(title: k.0, value: k.1, detail: k.2, symbol: k.3, tint: k.4, reduceMotion: store.shouldReduceMotion)
+                            SpaceMetricCard(
+                                title: k.0,
+                                value: k.1,
+                                detail: k.2,
+                                symbol: k.3,
+                                tint: k.4,
+                                reduceMotion: store.shouldReduceMotion,
+                                bounceTrigger: store.scanCompletionToken,
+                                isLivePulse: (k.3 == "server.rack" && hasRunningSvc) || (k.3 == "sparkles" && !snap.aiTools.isEmpty)
+                            )
                         }
                     }
 
@@ -323,6 +357,8 @@ struct OverviewView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
+            .animation(SpaceTheme.spring(reduceMotion: store.shouldReduceMotion), value: store.isScanning)
+            .animation(SpaceTheme.spring(reduceMotion: store.shouldReduceMotion), value: store.scanJustCompleted)
         }
     }
 
@@ -396,7 +432,8 @@ struct OverviewView: View {
                             subtitle: lang == .ar ? "مستخدم" : "used",
                             tint: health.color,
                             size: 112, lineWidth: 12,
-                            reduceMotion: store.shouldReduceMotion
+                            reduceMotion: store.shouldReduceMotion,
+                            isScanning: store.isScanning
                         )
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {

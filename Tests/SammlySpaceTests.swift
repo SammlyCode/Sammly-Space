@@ -17,7 +17,7 @@ struct SammlySpaceTests {
     @MainActor
     static func main() throws {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.0-test-\(UUID().uuidString)")
+        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.1-test-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
@@ -242,8 +242,16 @@ struct SammlySpaceTests {
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/.env")), "Sensitive .env flagged")
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/example-recovery-codes.txt")), "Sensitive recovery file flagged")
 
-        // 17. [v4.0.0] Stable release metadata check
-        check(ProductInfo.version == "4.0.0" && ProductInfo.buildNumber == "400" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.0 (Build 400) with no beta tag")
+        // 17. [v4.0.1] Stable release metadata check
+        check(ProductInfo.version == "4.0.1" && ProductInfo.buildNumber == "401" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.1 (Build 401) with no beta tag")
+
+        // 20. [v4.0.1] Default language follows system Locale.preferredLanguages (English fallback for unsupported)
+        let freshLang = AppStore(supportDirOverride: tmp.appendingPathComponent("FreshLangSupport"), skipAutoLoad: false)
+        check(freshLang.settings.language == .system, "Fresh install defaults saved language setting to AppLanguage.system")
+        check(AppLanguage.resolveSystemLanguage(preferredLanguages: ["en-EG", "ar-EG"]) == .en, "System language en-EG resolves to English")
+        check(AppLanguage.resolveSystemLanguage(preferredLanguages: ["ar-EG", "en-US"]) == .ar, "System language ar-EG resolves to Arabic")
+        check(AppLanguage.resolveSystemLanguage(preferredLanguages: ["fr-FR", "ar-EG"]) == .en, "Unsupported system language falls back to English")
+        check(AppLanguage.resolveSystemLanguage(preferredLanguages: []) == .en, "Empty preferredLanguages falls back to English")
 
         // 18. [v4.0.0] Real Mode default & never persisting demoMode=true across relaunch
         let modeDir = tmp.appendingPathComponent("ModeSupport")
@@ -270,7 +278,7 @@ struct SammlySpaceTests {
         check(!relaunched.settings.demoMode && relaunched.demoModeScanPrompt == nil && relaunched.isScanning, "Switch to Real Mode & Scan exits Demo Mode, clears prompt, and launches real scan")
         relaunched.cancelScans(quiet: true)
 
-        print("ALL \(passed) SAMMLY SPACE 4.0.0 TESTS PASSED")
+        print("ALL \(passed) SAMMLY SPACE 4.0.1 TESTS PASSED")
     }
 
     static func createSparseFile(at url: URL, size: Int64) throws {

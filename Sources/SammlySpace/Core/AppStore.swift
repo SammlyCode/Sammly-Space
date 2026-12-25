@@ -107,6 +107,11 @@ final class AppStore: ObservableObject {
     @Published var isScanning: Bool = false
     @Published var isScanningDuplicates: Bool = false
     @Published var scanStage: String = ""
+    @Published var liveScannedFiles: Int = 0
+    @Published var liveScannedBytes: Int64 = 0
+    @Published var liveCurrentFolder: String = ""
+    @Published var scanJustCompleted: Bool = false
+    @Published var scanCompletionToken: Int = 0
     @Published var statusToast: String? = nil
     @Published var errorBanner: String? = nil
     @Published var demoModeScanPrompt: DemoScanActionKind? = nil
@@ -204,6 +209,21 @@ final class AppStore: ObservableObject {
     }
 
     var lang: AppLanguage { settings.language.resolved }
+    var effectiveLanguage: AppLanguage { settings.language.resolved }
+
+    /// Switches language asynchronously with animations disabled to prevent
+    /// re-entrant AppKit constraint crashes when flipping RTL <-> LTR.
+    func setLanguage(_ newLanguage: AppLanguage) {
+        guard settings.language != newLanguage else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                self.settings.language = newLanguage
+            }
+        }
+    }
     var shouldReduceMotion: Bool {
         settings.reduceMotionOverride || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
@@ -297,9 +317,8 @@ final class AppStore: ObservableObject {
         }
         let ud = UserDefaults.standard
         var migrated = AppSettings()
-        if let l = ud.string(forKey: "sm.lang") {
-            migrated.language = AppLanguage(rawValue: l) ?? .system
-        }
+        // Always default fresh installs to system language (follows Locale.preferredLanguages).
+        migrated.language = .system
         if let a = ud.string(forKey: "sm.appearance") {
             migrated.appearance = AppearanceMode(rawValue: a) ?? .system
         }
@@ -526,9 +545,14 @@ final class AppStore: ObservableObject {
         guard !isScanning else { return }
         errorBanner = nil
         statusToast = nil
+        scanJustCompleted = false
+        liveScannedFiles = 0
+        liveScannedBytes = 0
+        liveCurrentFolder = roots.first?.lastPathComponent ?? (lang == .ar ? "حاوية APFS" : "APFS Container")
         isScanning = true
         scanStage = lang == .ar ? "جارٍ قراءة سعة القرص وAPFS..." : "Reading volume & APFS accounting..."
 
+        let scanStartedAt = CFAbsoluteTimeGetCurrent()
         let token = ScanToken()
         scanToken = token
         let epoch = sessionEpoch
@@ -564,7 +588,15 @@ final class AppStore: ObservableObject {
                 maxDepth: maxDepth,
                 fileLimitPerDir: fileLimit,
                 policy: policy,
-                token: token
+                token: token,
+                onProgress: { update in
+                    Task { @MainActor in
+                        guard self.sessionEpoch == epoch, self.isScanning else { return }
+                        self.liveScannedFiles = update.filesScanned
+                        self.liveScannedBytes = update.bytesScanned
+                        self.liveCurrentFolder = update.currentFolder
+                    }
+                }
             )
             let largeFiles = (kind == .full)
                 ? DuplicateAndLargeFileEngine.scanLargeFiles(roots: roots, minBytes: largeMin, policy: policy, timeoutSeconds: 45, token: token)
@@ -674,9 +706,25 @@ final class AppStore: ObservableObject {
 
             let detectedSiblings = watchSiblings ? ProjectInspector.detectSiblingCopies(in: projRes.projects) : []
 
+            guard !token.isCancelled else {
+                await MainActor.run {
+                    if self.sessionEpoch == epoch { self.finishScan(cancelled: true) }
+                }
+                return
+            }
+
+            // Ensure a crisp minimum visual scan sweep (~480ms) so fast scans feel responsive and clear.
+            let elapsed = CFAbsoluteTimeGetCurrent() - scanStartedAt
+            if elapsed < 0.48 {
+                let remainingNs = UInt64((0.48 - elapsed) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: remainingNs)
+            }
+
             await MainActor.run {
-                // Drop stale results if user toggled Demo Mode while scanning!
                 guard self.sessionEpoch == epoch, !self.settings.demoMode else { return }
+                self.liveScannedFiles = max(self.liveScannedFiles, scanRes.totalUniqueFiles)
+                self.liveScannedBytes = max(self.liveScannedBytes, scanRes.totalAllocatedBytes)
+                self.liveCurrentFolder = ""
                 if isOneShot {
                     self.realSession.oneShotSnapshot = snap
                 } else if persistToHistory {
@@ -753,9 +801,21 @@ final class AppStore: ObservableObject {
         isScanning = false
         scanStage = ""
         scanToken = nil
-        statusToast = cancelled
-            ? (lang == .ar ? "تم إلغاء الفحص." : "Scan cancelled.")
-            : (lang == .ar ? "اكتمل الفحص بنجاح." : "Scan completed.")
+        if cancelled {
+            scanJustCompleted = false
+            statusToast = lang == .ar ? "تم إلغاء الفحص." : "Scan cancelled."
+        } else {
+            scanJustCompleted = true
+            scanCompletionToken &+= 1
+            statusToast = lang == .ar ? "اكتمل الفحص بنجاح." : "Scan completed."
+            let epoch = sessionEpoch
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_350_000_000)
+                if self.sessionEpoch == epoch && !self.isScanning {
+                    self.scanJustCompleted = false
+                }
+            }
+        }
     }
 
     private nonisolated static func detectOSUpdateActive() -> Bool {

@@ -19,65 +19,123 @@ final class SpaceAppDelegate: NSObject, NSApplicationDelegate {
 
 struct SpaceRootView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
-            if !store.settings.onboardingCompleted {
-                OnboardingView()
-                    .frame(minWidth: 1060, minHeight: 720)
-            } else {
-                NavigationSplitView {
-                    List(visibleSections, selection: $store.selectedSection) { sec in
-                        Label(sec.title(store.lang), systemImage: sec.symbol)
-                            .tag(sec)
-                            .padding(.vertical, 2)
-                    }
-                    .scrollContentBackground(.hidden)
-                    .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
-                    .safeAreaInset(edge: .top) {
-                        HStack(spacing: 9) {
-                            SammlySpaceLogoMark(size: 30)
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(ProductInfo.displayName(store.lang)).font(.callout.weight(.bold))
-                                Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                    }
-                    .safeAreaInset(edge: .bottom) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if store.settings.demoMode {
-                                Button {
-                                    store.setDemoMode(false)
-                                } label: {
-                                    StatusPill(
-                                        text: store.lang == .ar ? "وضع تجريبي • اضغط للوضع الحقيقي" : "Demo Mode • Switch to Real",
-                                        color: SpaceTheme.cyan,
-                                        icon: "eye"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .help(store.lang == .ar ? "اضغط للتبديل الفوري إلى الوضع الحقيقي" : "Click to switch immediately to Real Mode")
-                            }
-                            SammlyBrandFooter(lang: store.lang, compact: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                    }
-                    .background(GlassSurfaceBackground(role: .sidebar).ignoresSafeArea())
-                } detail: {
-                    detailContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(GlassSurfaceBackground(role: .detail).ignoresSafeArea())
+        ZStack {
+            // Root native glass layer stays outside language-direction .id rebuilds
+            // so NSVisualEffectView is never recreated or flipped during RTL <-> LTR switch.
+            GlassSurfaceBackground(role: .detail)
+                .ignoresSafeArea()
+
+            Group {
+                if !store.settings.onboardingCompleted {
+                    OnboardingView()
+                        .frame(minWidth: 1060, minHeight: 720)
+                } else {
+                    SpaceMainSplitShell()
                 }
-                .environment(\.layoutDirection, store.lang.layoutDirection)
-                .environment(\.locale, store.lang.locale)
-                .preferredColorScheme(store.settings.appearance.colorScheme)
             }
+            .id(store.effectiveLanguage)
+            .environment(\.layoutDirection, store.effectiveLanguage.layoutDirection)
+            .environment(\.locale, store.effectiveLanguage.locale)
+            .preferredColorScheme(store.settings.appearance.colorScheme)
         }
         .background(WindowGlassConfigurator())
+    }
+}
+
+private struct SpaceMainSplitShell: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var scheme
+    @State private var hoveredSection: NavSection? = nil
+    @State private var selectionBounce: Int = 0
+
+    var body: some View {
+        NavigationSplitView {
+            List(visibleSections, selection: $store.selectedSection) { sec in
+                sidebarRow(sec)
+                    .tag(sec)
+                    .padding(.vertical, 2)
+            }
+            .scrollContentBackground(.hidden)
+            .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
+            .safeAreaInset(edge: .top) {
+                HStack(spacing: 9) {
+                    SammlySpaceLogoMark(
+                        size: 30,
+                        isScanning: store.isScanning,
+                        reduceMotion: store.shouldReduceMotion
+                    )
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(ProductInfo.displayName(store.lang)).font(.callout.weight(.bold))
+                        Text("v\(ProductInfo.version)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if store.settings.demoMode {
+                        Button {
+                            store.setDemoMode(false)
+                        } label: {
+                            StatusPill(
+                                text: store.lang == .ar ? "وضع تجريبي • اضغط للوضع الحقيقي" : "Demo Mode • Switch to Real",
+                                color: SpaceTheme.cyan,
+                                icon: "eye"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(store.lang == .ar ? "اضغط للتبديل الفوري إلى الوضع الحقيقي" : "Click to switch immediately to Real Mode")
+                    }
+                    SammlyBrandFooter(lang: store.lang, compact: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            .background(
+                (scheme == .dark
+                 ? Color(red: 0.042, green: 0.068, blue: 0.135).opacity(0.36)
+                 : Color.white.opacity(0.30))
+                .ignoresSafeArea()
+            )
+            .onChange(of: store.selectedSection) { _, _ in
+                selectionBounce &+= 1
+            }
+        } detail: {
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarRow(_ sec: NavSection) -> some View {
+        let isSelected = store.selectedSection == sec
+        let isHovered = hoveredSection == sec
+        let reduceMotion = store.shouldReduceMotion
+
+        Label {
+            Text(sec.title(store.lang))
+                .fontWeight(isSelected ? .semibold : .regular)
+        } icon: {
+            Group {
+                if reduceMotion {
+                    Image(systemName: sec.symbol)
+                } else {
+                    Image(systemName: sec.symbol)
+                        .symbolEffect(.bounce, value: isSelected ? selectionBounce : 0)
+                        .symbolEffect(.bounce, value: isHovered)
+                }
+            }
+            .foregroundStyle(isSelected ? SpaceTheme.primary : (isHovered ? Color.primary : Color.secondary))
+            .shadow(color: isSelected ? SpaceTheme.primary.opacity(0.55) : .clear, radius: isSelected ? 5 : 0)
+        }
+        .onHover { h in
+            if h { hoveredSection = sec }
+            else if hoveredSection == sec { hoveredSection = nil }
+        }
     }
 
     private var visibleSections: [NavSection] {
@@ -125,7 +183,7 @@ struct SammlySpaceApp: App {
     }
 
     var body: some Scene {
-        Window(ProductInfo.displayName(store.lang), id: "main-space") {
+        Window("Sammly Space", id: "main-space") {
             SpaceRootView().environmentObject(store).frame(minWidth: 1060, minHeight: 720)
         }
         .defaultSize(width: 1320, height: 860)
@@ -143,7 +201,8 @@ struct SammlySpaceApp: App {
                     let _ = { img.isTemplate = true; img.size = NSSize(width: 16, height: 16) }()
                     Image(nsImage: img)
                 } else {
-                    Image(systemName: "internaldrive")
+                    Image(systemName: store.isScanning ? "internaldrive.fill" : "internaldrive")
+                        .symbolEffect(.pulse, isActive: store.isScanning && !store.shouldReduceMotion)
                 }
                 if !store.menuBarLabelText.isEmpty {
                     Text(store.menuBarLabelText).monospacedDigit()

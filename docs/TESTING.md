@@ -1,4 +1,4 @@
-# Testing Guide — Sammly Space (`4.0.0`)
+# Testing Guide — Sammly Space (`4.0.1`)
 
 All tests run against isolated synthetic temporary directories and never touch personal files, user settings, or installed apps.
 
