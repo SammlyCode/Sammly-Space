@@ -113,6 +113,43 @@ struct OverviewView: View {
                         .transition(store.shouldReduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                 }
 
+                // Helpful Full Disk Access banner when macOS restricts some folders
+                if let s = snap, !store.settings.demoMode, s.permissionDeniedCount > 0, !store.dismissedFDABanner {
+                    SpaceCard(padding: 11) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock.shield.fill")
+                                .font(.title3)
+                                .foregroundStyle(SpaceTheme.warning)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lang == .ar
+                                     ? "قيّد نظام macOS قراءة \(s.permissionDeniedCount) مجلد بسبب الصلاحيات"
+                                     : "macOS restricted access to \(s.permissionDeniedCount) folder(s)")
+                                    .font(.callout.weight(.semibold))
+                                Text(lang == .ar
+                                     ? "فعّل Full Disk Access لـ Sammly Space للحصول على قراءة أدق وأشمل للملفات."
+                                     : "Enable Full Disk Access for Sammly Space to get more complete folder & large-file coverage.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                store.openFullDiskAccessSettings()
+                            } label: {
+                                Label(lang == .ar ? "فتح Full Disk Access" : "Open Full Disk Access", systemImage: "gearshape")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(SpaceTheme.warning)
+                            Button { store.dismissedFDABanner = true } label: {
+                                Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(SpaceTheme.warning.opacity(0.45), lineWidth: 1)
+                    )
+                }
+
                 // Actionable Demo Mode scan prompt banner (never traps the user in a passive message!)
                 if store.settings.demoMode, let prompt = store.demoModeScanPrompt {
                     SpaceCard(padding: 12) {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.0.2 (Build 402) — Default Scan Roots, Real APFS System Volumes & Sidebar Contrast
+
+### Fixes
+- **Rich Real Data on First Quick Scan:**
+  - `AppSettings.defaultScanRoots()` automatically populates existing user folders (`~/Desktop`, `~/Downloads`, `~/Documents`, `~/Applications`) when `scanRoots` is empty (fresh install or upgrades from earlier versions), so the very first `Quick Scan` immediately renders **Selected Folders Distribution** and **Storage Explorer**.
+  - `AppSettings.defaultWorkspaceRoots()` auto-discovers common developer directories (`~/Applications/ai-Apps`, `~/Projects`, `~/Developer`, `~/Code`, `~/workspace`, `~/repos`) so **Projects** shows real Git repositories immediately instead of `0`.
+  - Enabled **Large Files** scanning during `Quick Scan` (`timeoutSeconds: 18`, depth `2` for Explorer) so `Large Files` and treemap/sunburst drill-down populate on first scan.
+- **Fixed APFS `System volumes: 0 B`:** Modern macOS `diskutil apfs list -plist` omits `MountPoint` and uses `CapacityInUse` instead of `CapacityConsumed`. `VolumeAccountingEngine.inspect(volumePath:)` now matches the exact BSD device identifier (`statfs.f_mntfromname` → `disk3s5`) and reads `CapacityInUse`, accurately displaying real `System`/`Preboot`/`VM`/`Recovery`/`Update` volume sizes reconciled to the container ceiling.
+- **Full Disk Access Prompt:** When macOS restricts reading folders (`permissionDeniedCount > 0`), `OverviewView` displays a dismissible banner with a direct button opening **System Settings → Privacy & Security → Full Disk Access**.
+- **Sidebar Selected Icon Contrast:** Fixed invisible blue-on-blue icon on the active sidebar row by rendering both icon and label in crisp `.white` over an explicit `SpaceTheme.primary` rounded row background across both Light and Dark modes (with subtle translucent hover states).
+- **Tests:** Expanded regression suite to **67** passing tests verifying default scan roots and live APFS `CapacityInUse` + System volume reconciliation.
+
 ## 4.0.1 (Build 401) — Stability, Live Scan HUD & Native Motion
 
 ### Fixes

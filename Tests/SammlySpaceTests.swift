@@ -17,7 +17,7 @@ struct SammlySpaceTests {
     @MainActor
     static func main() throws {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.1-test-\(UUID().uuidString)")
+        let tmp = fm.temporaryDirectory.appendingPathComponent("sammly-space-4.0.2-test-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
@@ -242,8 +242,14 @@ struct SammlySpaceTests {
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/.env")), "Sensitive .env flagged")
         check(NativeScannerEngine.isSensitivePath(URL(fileURLWithPath: "/x/example-recovery-codes.txt")), "Sensitive recovery file flagged")
 
-        // 17. [v4.0.1] Stable release metadata check
-        check(ProductInfo.version == "4.0.1" && ProductInfo.buildNumber == "401" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.1 (Build 401) with no beta tag")
+        // 17. [v4.0.2] Stable release metadata check
+        check(ProductInfo.version == "4.0.2" && ProductInfo.buildNumber == "402" && !ProductInfo.version.lowercased().contains("beta"), "Stable release metadata is 4.0.2 (Build 402) with no beta tag")
+
+        // 21. [v4.0.2] Default scan roots & live APFS System volumes reconciliation
+        let defRoots = AppSettings.defaultScanRoots()
+        check(!defRoots.isEmpty, "Default scanRoots populates existing user folders automatically")
+        let liveAPFS = VolumeAccountingEngine.inspect(volumePath: "/System/Volumes/Data")
+        check(liveAPFS.source == "live_apfs" && liveAPFS.otherVolumesTotalBytes > 0 && liveAPFS.accountedTotalBytes == liveAPFS.containerCeilingBytes, "Live APFS inspection reads CapacityInUse and reconciles System/Preboot/VM volumes (> 0 B)")
 
         // 20. [v4.0.1] Default language follows system Locale.preferredLanguages (English fallback for unsupported)
         let freshLang = AppStore(supportDirOverride: tmp.appendingPathComponent("FreshLangSupport"), skipAutoLoad: false)
@@ -278,7 +284,7 @@ struct SammlySpaceTests {
         check(!relaunched.settings.demoMode && relaunched.demoModeScanPrompt == nil && relaunched.isScanning, "Switch to Real Mode & Scan exits Demo Mode, clears prompt, and launches real scan")
         relaunched.cancelScans(quiet: true)
 
-        print("ALL \(passed) SAMMLY SPACE 4.0.1 TESTS PASSED")
+        print("ALL \(passed) SAMMLY SPACE 4.0.2 TESTS PASSED")
     }
 
     static func createSparseFile(at url: URL, size: Int64) throws {

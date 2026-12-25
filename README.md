@@ -27,31 +27,31 @@
 
 ---
 
-## التحميل المباشر (الإصدار المستقر `v4.0.1`)
+## التحميل المباشر (الإصدار المستقر `v4.0.2`)
 
 <p align="center">
-  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.1/Sammly-Space-4.0.1-macOS-Universal.dmg">
-    <img src="https://img.shields.io/badge/⬇%20تحميل%20مباشر%20لـ%20macOS-(Sammly%20Space%20v4.0.1%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="تحميل مباشر لـ Sammly Space">
+  <a href="https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.2/Sammly-Space-4.0.2-macOS-Universal.dmg">
+    <img src="https://img.shields.io/badge/⬇%20تحميل%20مباشر%20لـ%20macOS-(Sammly%20Space%20v4.0.2%20Universal%20DMG)-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="تحميل مباشر لـ Sammly Space">
   </a>
 </p>
 
-حمّل أحدث إصدار مستقر مباشرةً من صفحة [GitHub Release `v4.0.1`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v4.0.1) (أو [آخر إصدار متاح](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
+حمّل أحدث إصدار مستقر مباشرةً من صفحة [GitHub Release `v4.0.2`](https://github.com/SammlyCode/Sammly-Space/releases/tag/v4.0.2) (أو [آخر إصدار متاح](https://github.com/SammlyCode/Sammly-Space/releases/latest)):
 
 | النظام | الحزمة | رابط التحميل المباشر | التحقق (SHA-256) |
 | :--- | :--- | :--- | :--- |
-| **macOS 14+** (Apple Silicon و Intel Universal) | صورة القرص `.dmg` | [`Sammly-Space-4.0.1-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.1/Sammly-Space-4.0.1-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.1/Sammly-Space-4.0.1-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.1/SHA256SUMS.txt) |
+| **macOS 14+** (Apple Silicon و Intel Universal) | صورة القرص `.dmg` | [`Sammly-Space-4.0.2-macOS-Universal.dmg`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.2/Sammly-Space-4.0.2-macOS-Universal.dmg) | [`.sha256`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.2/Sammly-Space-4.0.2-macOS-Universal.dmg.sha256) · [`SHA256SUMS.txt`](https://github.com/SammlyCode/Sammly-Space/releases/download/v4.0.2/SHA256SUMS.txt) |
 
 > **إفصاح مهم حول التوقيع والتشغيل:**
 > - هذه الحزمة مجانية ومفتوحة المصدر وموقّعة محليًا بتوقيع **ad-hoc (`-`)** وليست موثّقة سحابيًا لدى Apple (**Unnotarized**) لعدم استخدام حساب Apple Developer مدفوع.
-> - **Apple Silicon (`arm64`):** تم البناء والاختبار والتحقق من جميع الاختبارات الـ 65 ولقطات Demo QA على Apple Silicon.
+> - **Apple Silicon (`arm64`):** تم البناء والاختبار والتحقق من جميع الاختبارات الـ 67 ولقطات Demo QA على Apple Silicon.
 > - **Intel (`x86_64`):** تم تضمين معمارية `x86_64` داخل الملف الموحد (Universal Binary) وتأكيد سلامة الترجمة والدمج بـ `lipo`، **لكن لم يُختبر التشغيل الفعلي على جهاز Intel حقيقي.**
 
 ### خطوات التثبيت السريع والفتح لأول مرة على macOS
 
-1. اضغط على رابط التحميل المباشر أعلاه لتنزيل ملف `Sammly-Space-4.0.1-macOS-Universal.dmg`.
+1. اضغط على رابط التحميل المباشر أعلاه لتنزيل ملف `Sammly-Space-4.0.2-macOS-Universal.dmg`.
 2. *(اختياري وموصى به)* تحقق من سلامة الملف بمقارنة بصمة SHA-256 مع ملف `SHA256SUMS.txt`:
    ```bash
-   shasum -a 256 ~/Downloads/Sammly-Space-4.0.1-macOS-Universal.dmg
+   shasum -a 256 ~/Downloads/Sammly-Space-4.0.2-macOS-Universal.dmg
    ```
 3. افتح ملف الـ `.dmg` واسحب أيقونة **Sammly Space.app** إلى مجلد **Applications (التطبيقات)**.
 4. **الفتح لأول مرة:** لأن التطبيق مفتوح المصدر وموقّع محليًا (غير موثّق من Apple)، يمنع macOS الحديث ظهور زر **Open Anyway** في رسالة التحذير الأولى. لفتحه بأمان بدون تعطيل حماية النظام، اختر أحد الخيارين التاليين:
@@ -188,7 +188,7 @@
 # البناء الآمن داخل .build/ فقط (لا يلمس أي تطبيق مثبت)
 ./scripts/build.sh
 
-# تشغيل اختبارات الـ Regression الـ 65
+# تشغيل اختبارات الـ Regression الـ 67
 # (راجع docs/TESTING.md للتفاصيل الكاملة)
 
 # بناء حزمة التوزيع الكاملة Universal DMG + SHA256SUMS.txt داخل dist/

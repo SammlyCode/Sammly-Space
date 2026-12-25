@@ -117,6 +117,7 @@ final class AppStore: ObservableObject {
     @Published var demoModeScanPrompt: DemoScanActionKind? = nil
     @Published var windowVisible: Bool = true
     @Published var siblingAlertNames: [String] = []
+    @Published var dismissedFDABanner: Bool = false
 
     let privacy = PrivacyRedactor()
     private let fm = FileManager.default
@@ -312,6 +313,13 @@ final class AppStore: ObservableObject {
            var decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             // Always launch in Real Mode; Demo Mode is opt-in per session (or via --render-demo-qa).
             decoded.demoMode = false
+            // Populate sensible default roots when empty so first Quick Scan returns rich real data.
+            if decoded.scanRoots.isEmpty {
+                decoded.scanRoots = AppSettings.defaultScanRoots()
+            }
+            if decoded.workspaceRoots.isEmpty {
+                decoded.workspaceRoots = AppSettings.defaultWorkspaceRoots()
+            }
             settings = decoded
             return
         }
@@ -319,6 +327,8 @@ final class AppStore: ObservableObject {
         var migrated = AppSettings()
         // Always default fresh installs to system language (follows Locale.preferredLanguages).
         migrated.language = .system
+        migrated.scanRoots = AppSettings.defaultScanRoots()
+        migrated.workspaceRoots = AppSettings.defaultWorkspaceRoots()
         if let a = ud.string(forKey: "sm.appearance") {
             migrated.appearance = AppearanceMode(rawValue: a) ?? .system
         }
@@ -531,7 +541,13 @@ final class AppStore: ObservableObject {
             return
         }
         demoModeScanPrompt = nil
-        let roots = settings.scanRoots.map { URL(fileURLWithPath: ScanPolicy.normalizePath($0)) }
+        dismissedFDABanner = false
+        let configuredRoots = settings.scanRoots.map { ScanPolicy.normalizePath($0) }.filter { fm.fileExists(atPath: $0) }
+        let effectiveRoots = configuredRoots.isEmpty ? AppSettings.defaultScanRoots() : configuredRoots
+        if settings.scanRoots.isEmpty && !effectiveRoots.isEmpty {
+            settings.scanRoots = effectiveRoots
+        }
+        let roots = effectiveRoots.map { URL(fileURLWithPath: $0) }
         realSession.oneShotSnapshot = nil
         executeScan(
             kind: fullDepth ? .full : .quick,
@@ -539,6 +555,12 @@ final class AppStore: ObservableObject {
             persistToHistory: true,
             isOneShot: false
         )
+    }
+
+    func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func executeScan(kind: ScanKind, roots: [URL], persistToHistory: Bool, isOneShot: Bool) {
@@ -558,12 +580,14 @@ final class AppStore: ObservableObject {
         let epoch = sessionEpoch
 
         let volumePath = settings.selectedVolumePath
-        let wsRoots = settings.workspaceRoots.map { URL(fileURLWithPath: ScanPolicy.normalizePath($0)) }
+        let rawWS = settings.workspaceRoots.map { ScanPolicy.normalizePath($0) }.filter { fm.fileExists(atPath: $0) }
+        let effectiveWS = rawWS.isEmpty ? AppSettings.defaultWorkspaceRoots() : rawWS
+        let wsRoots = effectiveWS.map { URL(fileURLWithPath: $0) }
         let excludedList = settings.excludedPaths.map(ScanPolicy.normalizePath).sorted()
         let policy = ScanPolicy(excludedPaths: Set(excludedList))
         let largeMin = settings.largeFileThresholdBytes
         let devMode = settings.developerMode && settings.includeDevDiscovery && !isOneShot
-        let maxDepth = (kind == .full) ? 3 : 1
+        let maxDepth = (kind == .full) ? 3 : 2
         let fileLimit = settings.fileLimitPerDir
         let watchSiblings = settings.watchSiblingCopiesAlert
         let normalizedRootPaths = roots.map { ScanPolicy.normalizePath($0.path) }.sorted()
@@ -598,9 +622,13 @@ final class AppStore: ObservableObject {
                     }
                 }
             )
-            let largeFiles = (kind == .full)
-                ? DuplicateAndLargeFileEngine.scanLargeFiles(roots: roots, minBytes: largeMin, policy: policy, timeoutSeconds: 45, token: token)
-                : []
+            let largeFiles = DuplicateAndLargeFileEngine.scanLargeFiles(
+                roots: roots,
+                minBytes: largeMin,
+                policy: policy,
+                timeoutSeconds: (kind == .full) ? 45 : 18,
+                token: token
+            )
 
             await MainActor.run {
                 if self.sessionEpoch == epoch {

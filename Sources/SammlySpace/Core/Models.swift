@@ -14,8 +14,8 @@ enum ProductInfo {
     static let signatureEN = "Powered by Sammly — sammly.com"
     static let signatureAR = "منتج من صمملي — sammly.com"
     static let repositoryHint = "SammlyCode/Sammly-Space"
-    static let version = "4.0.1"
-    static let buildNumber = "401"
+    static let version = "4.0.2"
+    static let buildNumber = "402"
     static let bundleIdentifier = "com.sammly.mac-storage-manager"
 
     static func displayName(_ lang: AppLanguage) -> String {
@@ -1324,6 +1324,28 @@ struct AppSettings: Codable, Equatable {
     var historyRetention: Int = 180
     var largeFileThresholdBytes: Int64 = 100 * 1_048_576
     var fileLimitPerDir: Int = 50_000
+
+    static func defaultScanRoots(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [String] {
+        let fm = FileManager.default
+        let candidates = ["Desktop", "Downloads", "Documents", "Applications"]
+            .map { ScanPolicy.normalizePath(home.appendingPathComponent($0).path) }
+            .filter { p in
+                var isDir: ObjCBool = false
+                return fm.fileExists(atPath: p, isDirectory: &isDir) && isDir.boolValue
+            }
+        return candidates.isEmpty ? [ScanPolicy.normalizePath(home.path)] : candidates
+    }
+
+    static func defaultWorkspaceRoots(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [String] {
+        let fm = FileManager.default
+        let relative = ["Applications/ai-Apps", "Projects", "Developer", "Code", "workspace", "repos"]
+        return relative
+            .map { ScanPolicy.normalizePath(home.appendingPathComponent($0).path) }
+            .filter { p in
+                var isDir: ObjCBool = false
+                return fm.fileExists(atPath: p, isDirectory: &isDir) && isDir.boolValue
+            }
+    }
 
     init() {}
 

@@ -55,53 +55,96 @@ enum VolumeAccountingEngine {
         let targetURL = URL(fileURLWithPath: volumePath)
         let resolvedPath = (volumePath == "/") ? "/System/Volumes/Data" : volumePath
 
+        // Resolve exact BSD device identifier via statfs (e.g. "/dev/disk3s5" -> "disk3s5")
+        // because modern macOS `diskutil apfs list -plist` omits `MountPoint` and uses `CapacityInUse`.
+        var targetBSDName: String? = nil
+        var statBuf = statfs()
+        if statfs(resolvedPath, &statBuf) == 0 {
+            let mntFrom = String(cString: withUnsafePointer(to: &statBuf.f_mntfromname) {
+                $0.withMemoryRebound(to: CChar.self, capacity: 1024) { $0 }
+            })
+            let last = URL(fileURLWithPath: mntFrom).lastPathComponent
+            if !last.isEmpty { targetBSDName = last }
+        }
+
         if let plistData = runCommandData("/usr/sbin/diskutil", ["apfs", "list", "-plist"], timeout: 8.0),
            let obj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
            let containers = obj["Containers"] as? [[String: Any]] {
+            // Find exact container match first (DeviceIdentifier or MountPoint), then fallback to Data role for boot volume.
+            var matchedContainer: [String: Any]? = nil
             for c in containers {
-                guard let vols = c["Volumes"] as? [[String: Any]],
-                      let ceiling = (c["CapacityCeiling"] as? NSNumber)?.int64Value,
-                      let free = (c["CapacityFree"] as? NSNumber)?.int64Value else { continue }
-                let matchesTarget = vols.contains { v in
+                guard let vols = c["Volumes"] as? [[String: Any]] else { continue }
+                let matchesExact = vols.contains { v in
                     let mp = v["MountPoint"] as? String ?? ""
-                    return mp == resolvedPath || mp == volumePath
+                    let dev = v["DeviceIdentifier"] as? String ?? ""
+                    if !mp.isEmpty && (mp == resolvedPath || mp == volumePath) { return true }
+                    if let targetDev = targetBSDName, !dev.isEmpty && dev == targetDev { return true }
+                    return false
                 }
-                if matchesTarget {
-                    var selectedUsed: Int64 = 0
-                    var selectedName = targetURL.lastPathComponent
-                    var others: [APFSVolumeSlice] = []
-                    for v in vols {
-                        let consumed = (v["CapacityConsumed"] as? NSNumber)?.int64Value ?? 0
-                        let name = v["Name"] as? String ?? "Volume"
-                        let dev = v["DeviceIdentifier"] as? String ?? name
-                        let mp = v["MountPoint"] as? String ?? ""
-                        let isSel = (mp == resolvedPath || mp == volumePath)
-                        if isSel {
-                            selectedUsed = consumed
-                            selectedName = name
-                        } else {
-                            others.append(APFSVolumeSlice(device: dev, name: name, consumedBytes: consumed, isSelectedDataVolume: false))
+                if matchesExact {
+                    matchedContainer = c
+                    break
+                }
+            }
+            if matchedContainer == nil && (volumePath == "/" || resolvedPath == "/System/Volumes/Data") {
+                matchedContainer = containers
+                    .filter { c in
+                        let vols = (c["Volumes"] as? [[String: Any]]) ?? []
+                        return vols.contains { v in
+                            ((v["Roles"] as? [String]) ?? []).contains("Data")
                         }
                     }
-                    let sumVols = selectedUsed + others.reduce(0) { $0 + $1.consumedBytes }
-                    let overhead = max(0, (ceiling - free) - sumVols)
-                    let vals = try? targetURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeIsInternalKey])
-                    let importantFree = vals?.volumeAvailableCapacityForImportantUsage ?? Int64(vals?.volumeAvailableCapacity ?? 0)
-                    let purgeable = importantFree > free ? (importantFree - free) : nil
-                    return APFSAccounting(
-                        containerReference: c["ContainerReference"] as? String ?? "apfs",
-                        containerCeilingBytes: ceiling,
-                        selectedVolumeName: selectedName,
-                        selectedVolumePath: resolvedPath,
-                        selectedVolumeUsedBytes: selectedUsed,
-                        otherVolumes: others.sorted { $0.consumedBytes > $1.consumedBytes },
-                        containerOverheadBytes: overhead,
-                        freeUnallocatedBytes: free,
-                        purgeableEstimateBytes: purgeable,
-                        isExternal: !(vals?.volumeIsInternal ?? true),
-                        source: "live_apfs"
-                    )
+                    .max { a, b in
+                        ((a["CapacityCeiling"] as? NSNumber)?.int64Value ?? 0) < ((b["CapacityCeiling"] as? NSNumber)?.int64Value ?? 0)
+                    }
+            }
+
+            if let c = matchedContainer,
+               let vols = c["Volumes"] as? [[String: Any]],
+               let ceiling = (c["CapacityCeiling"] as? NSNumber)?.int64Value,
+               let free = (c["CapacityFree"] as? NSNumber)?.int64Value {
+                var selectedUsed: Int64 = 0
+                var selectedName = targetURL.lastPathComponent
+                var others: [APFSVolumeSlice] = []
+                for v in vols {
+                    let consumed = (v["CapacityInUse"] as? NSNumber)?.int64Value
+                        ?? (v["CapacityConsumed"] as? NSNumber)?.int64Value
+                        ?? 0
+                    let name = v["Name"] as? String ?? "Volume"
+                    let dev = v["DeviceIdentifier"] as? String ?? name
+                    let mp = v["MountPoint"] as? String ?? ""
+                    let roles = (v["Roles"] as? [String]) ?? []
+                    let isSel: Bool = {
+                        if let targetDev = targetBSDName, !dev.isEmpty && dev == targetDev { return true }
+                        if !mp.isEmpty && (mp == resolvedPath || mp == volumePath) { return true }
+                        if targetBSDName == nil && roles.contains("Data") && (volumePath == "/" || resolvedPath == "/System/Volumes/Data") { return true }
+                        return false
+                    }()
+                    if isSel {
+                        selectedUsed = consumed
+                        selectedName = name
+                    } else {
+                        others.append(APFSVolumeSlice(device: dev, name: name, consumedBytes: consumed, isSelectedDataVolume: false))
+                    }
                 }
+                let sumVols = selectedUsed + others.reduce(0) { $0 + $1.consumedBytes }
+                let overhead = max(0, (ceiling - free) - sumVols)
+                let vals = try? targetURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeIsInternalKey])
+                let importantFree = vals?.volumeAvailableCapacityForImportantUsage ?? Int64(vals?.volumeAvailableCapacity ?? 0)
+                let purgeable = importantFree > free ? (importantFree - free) : nil
+                return APFSAccounting(
+                    containerReference: c["ContainerReference"] as? String ?? "apfs",
+                    containerCeilingBytes: ceiling,
+                    selectedVolumeName: selectedName,
+                    selectedVolumePath: resolvedPath,
+                    selectedVolumeUsedBytes: selectedUsed,
+                    otherVolumes: others.sorted { $0.consumedBytes > $1.consumedBytes },
+                    containerOverheadBytes: overhead,
+                    freeUnallocatedBytes: free,
+                    purgeableEstimateBytes: purgeable,
+                    isExternal: !(vals?.volumeIsInternal ?? true),
+                    source: "live_apfs"
+                )
             }
         }
 

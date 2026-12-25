@@ -119,6 +119,7 @@ private struct SpaceMainSplitShell: View {
         Label {
             Text(sec.title(store.lang))
                 .fontWeight(isSelected ? .semibold : .regular)
+                .foregroundStyle(isSelected ? Color.white : (isHovered ? Color.primary : Color.secondary))
         } icon: {
             Group {
                 if reduceMotion {
@@ -129,13 +130,17 @@ private struct SpaceMainSplitShell: View {
                         .symbolEffect(.bounce, value: isHovered)
                 }
             }
-            .foregroundStyle(isSelected ? SpaceTheme.primary : (isHovered ? Color.primary : Color.secondary))
-            .shadow(color: isSelected ? SpaceTheme.primary.opacity(0.55) : .clear, radius: isSelected ? 5 : 0)
+            .foregroundStyle(isSelected ? Color.white : (isHovered ? Color.primary : Color.secondary))
         }
         .onHover { h in
             if h { hoveredSection = sec }
             else if hoveredSection == sec { hoveredSection = nil }
         }
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? SpaceTheme.primary : (isHovered ? Color.secondary.opacity(0.14) : Color.clear))
+                .padding(.horizontal, 4)
+        )
     }
 
     private var visibleSections: [NavSection] {
